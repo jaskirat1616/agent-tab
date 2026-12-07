@@ -238,7 +238,7 @@ private final class DisplayIsland {
 
         let top = notch.depth > 0 ? screen.frame.maxY : screen.visibleFrame.maxY
         let width = min(((notch.expandedWidthLimit + 24) / 2).rounded(.up) * 2, screen.frame.width)
-        let height = notch.attachmentInset + notch.expandedHeight + 12
+        let height = notch.depth + notch.expandedHeight + 12
         presentation.size = CGSize(width: width, height: height)
         panel.setFrame(NSRect(x: center - width / 2, y: top - height, width: width, height: height),
                        display: true)
@@ -255,10 +255,10 @@ private final class DisplayIsland {
             targetHeight = notch.tabHeight + 8
         case .preview:
             targetWidth = min(frame.width, notch.previewWidth + 10)
-            targetHeight = notch.attachmentInset + notch.previewHeight + 7
+            targetHeight = notch.depth + notch.previewHeight + 7
         case .expanded:
             targetWidth = frame.width - 10
-            targetHeight = notch.attachmentInset + notch.expandedHeight + 7
+            targetHeight = notch.depth + notch.expandedHeight + 7
         }
         let target = CGRect(x: frame.midX - targetWidth / 2, y: frame.maxY - targetHeight,
                             width: targetWidth, height: targetHeight + 1)

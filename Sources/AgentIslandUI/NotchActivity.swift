@@ -8,148 +8,142 @@ struct NotchActivity: View {
     let reduced: Bool
     @State private var detailWidth: CGFloat = 0
 
-    private var hasCamera: Bool { notch.depth > 0 }
+    private var compact: Bool { mode == .compact }
     private var expanded: Bool { mode == .expanded }
     private var tint: Color { status.phase.activityTint }
-    private var quietSignal: Bool { reduced || mode != .compact }
-    private var motion: Animation? {
-        reduced ? nil : .spring(response: 0.30, dampingFraction: 0.84)
+    private var shellSpring: Animation? {
+        reduced ? nil : .interpolatingSpring(mass: 1, stiffness: 400, damping: 32)
     }
 
     var body: some View {
         GeometryReader { geometry in
-            let room = max(0, geometry.size.width - 20)
-            let previewWidth = min(room, notch.previewWidth)
-            let width = expanded ? min(room, notch.expandedWidthLimit, max(previewWidth, detailWidth)) : previewWidth
-            let height = expanded ? notch.expandedHeight : notch.previewHeight
+            let room = geometry.size.width
+            let expandedWidth = min(notch.expandedWidthLimit, max(notch.previewWidth + 24, detailWidth + 36))
+            let width = min(room, compact ? notch.compactWidth : (expanded ? expandedWidth : notch.previewWidth))
+            let contentHeight = expanded ? notch.expandedHeight : notch.previewHeight
+            let height = compact ? notch.tabHeight : notch.depth + contentHeight
+            let shell = CameraShell(shoulder: compact ? 8 : (expanded ? 18 : 13),
+                                    corner: compact ? 9 : (expanded ? 21 : 17))
 
             ZStack(alignment: .top) {
-                if hasCamera {
-                    compactWings
-                        .opacity(mode == .compact ? 1 : 0)
-                } else {
-                    HStack(spacing: 8) {
-                        PixelFace(phase: status.phase, tint: tint, reduced: quietSignal, faceSize: 11)
-                        ActivitySignal(phase: status.phase, tint: tint, reduced: quietSignal)
-                    }
-                    .frame(width: min(room, 59), height: 22)
-                    .background(.black, in: .capsule)
-                    .padding(.top, 3)
-                    .opacity(mode == .compact ? 1 : 0)
-                }
-
-                if mode != .compact {
-                    let shape = ActivityShell(join: hasCamera ? max(0, notch.width - 14) : width)
-                    activityRow(showsSource: expanded)
-                        .frame(width: width, height: height)
-                        .animation(motion, value: width)
-                        .background {
-                            if hasCamera {
-                                shape.fill(.black)
-                                    .overlay(alignment: .trailing) {
-                                        if expanded && status.phase == .writing {
-                                            BinaryDrift(reduceMotion: reduced, ink: tint)
-                                                .frame(width: 78)
-                                                .opacity(0.55)
-                                        }
-                                    }
-                                    .clipShape(shape)
-                                    .shadow(color: .black.opacity(0.18), radius: 3, x: 0, y: 2)
-                            } else {
-                                RoundedRectangle(cornerRadius: 16)
-                                    .fill(.black)
-                                    .shadow(color: .black.opacity(0.18), radius: 3, x: 0, y: 2)
-                            }
+                shell
+                    .fill(.black)
+                    .overlay(alignment: .bottomTrailing) {
+                        if !compact && status.phase == .writing {
+                            BinaryDrift(reduceMotion: reduced, ink: tint)
+                                .frame(width: 68, height: contentHeight)
+                                .padding(.trailing, 10)
+                                .opacity(0.38)
                         }
-                        .padding(.top, hasCamera ? notch.attachmentInset : 4)
+                    }
+                    .clipShape(shell)
+                    .frame(width: width, height: height)
+                    .shadow(color: .black.opacity(compact ? 0 : 0.18), radius: 4, x: 0, y: 2)
+
+                if compact {
+                    compactSignals
+                        .frame(width: width, height: notch.tabHeight)
+                        .transition(.opacity)
+                } else {
+                    statusStack(showsSource: expanded)
+                        .frame(width: max(0, width - (expanded ? 52 : 44)), height: contentHeight)
+                        .padding(.top, notch.depth)
                         .transition(.opacity)
                 }
             }
-            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
-            .animation(motion, value: mode)
+            .frame(width: geometry.size.width, height: geometry.size.height, alignment: .top)
+            .animation(shellSpring, value: width)
+            .animation(shellSpring, value: mode)
         }
-        .frame(height: notch.attachmentInset + notch.expandedHeight + 10)
+        .frame(height: notch.depth + notch.expandedHeight + 10)
         .background {
-            activityRow(showsSource: true)
-                .fixedSize()
-                .hidden()
-                .background {
-                    GeometryReader { size in
-                        Color.clear.preference(key: DetailWidth.self, value: size.size.width)
-                    }
+            VStack {
+                caption(showsSource: true)
+                HStack(spacing: 8) {
+                    Color.clear.frame(width: 14, height: 14)
+                    title
                 }
-                .accessibilityHidden(true)
+            }
+            .fixedSize()
+            .hidden()
+            .background {
+                GeometryReader { size in
+                    Color.clear.preference(key: DetailWidth.self, value: size.size.width)
+                }
+            }
+            .accessibilityHidden(true)
         }
         .onPreferenceChange(DetailWidth.self) { detailWidth = $0 }
     }
 
-    private var compactWings: some View {
-        HStack(spacing: max(0, notch.width - 12)) {
-            PixelFace(phase: status.phase, tint: tint, reduced: quietSignal, faceSize: 12)
-                .frame(width: 29, height: max(20, notch.depth - 4))
-                .background { CameraWing().fill(.black) }
-                .offset(x: 1)
-
-            ActivitySignal(phase: status.phase, tint: tint, reduced: quietSignal)
-                .frame(width: 29, height: max(20, notch.depth - 4))
-                .background { CameraWing().fill(.black).scaleEffect(x: -1, y: 1) }
-                .offset(x: -1)
+    private var compactSignals: some View {
+        HStack {
+            PixelFace(phase: status.phase, tint: tint, reduced: reduced, faceSize: 12)
+                .frame(width: 16)
+            Spacer(minLength: 0)
+            ActivitySignal(phase: status.phase, tint: tint, reduced: reduced)
+                .frame(width: 16)
         }
-        .padding(.top, 1)
+        .padding(.horizontal, notch.depth > 0 ? 9 : 10)
         .accessibilityHidden(true)
     }
 
-    private func activityRow(showsSource: Bool) -> some View {
-        HStack(spacing: 7) {
-            PixelFace(phase: status.phase, tint: tint, reduced: reduced, faceSize: 13)
-                .frame(width: 22, height: 22)
-                .background(tint.opacity(0.10), in: .rect(cornerRadius: 7))
-
-            VStack(alignment: .leading, spacing: 1) {
-                Text(status.title)
-                    .font(.system(size: 12.5, weight: .semibold))
-                    .foregroundStyle(.white)
-                    .lineLimit(1)
-                    .contentTransition(.opacity)
-
-                if !status.caption.isEmpty || (showsSource && source != nil) {
-                    detailLine(showsSource: showsSource)
-                        .font(.system(size: 10.5, weight: .medium))
-                        .lineLimit(1)
-                }
+    private func statusStack(showsSource: Bool) -> some View {
+        VStack(spacing: 2) {
+            ZStack {
+                caption(showsSource: showsSource)
+                    .id(status.caption)
+                    .transition(.opacity)
             }
-            .frame(maxWidth: .infinity, alignment: .leading)
+            .frame(height: 14)
+            .animation(.easeInOut(duration: 0.18), value: status.caption)
+
+            ZStack {
+                HStack(spacing: 8) {
+                    PixelGlyph(phase: status.phase, reduced: reduced)
+                    title
+                }
+                .id(status.title)
+                .transition(StatusTransition(reduced: reduced))
+            }
+            .frame(height: 22)
+            .clipped()
+            .animation(.timingCurve(0.22, 0.64, 0.30, 1, duration: 0.18), value: status.title)
         }
-        .padding(.horizontal, 10)
-        .animation(.easeInOut(duration: 0.16), value: status)
     }
 
-    private func detailLine(showsSource: Bool) -> some View {
+    private var title: some View {
+        Text(status.title)
+            .font(.system(size: 15, weight: .semibold))
+            .foregroundStyle(.white)
+            .lineLimit(1)
+    }
+
+    private func caption(showsSource: Bool) -> some View {
         let provider = showsSource ? source : nil
         let duplicatesCaption = provider.map {
             $0.caseInsensitiveCompare(status.caption) == .orderedSame
                 || "\($0) CLI".caseInsensitiveCompare(status.caption) == .orderedSame
         } ?? false
-
-        return HStack(spacing: 4) {
+        return HStack(spacing: 5) {
             if let provider, !duplicatesCaption {
                 Text(provider)
-                    .foregroundStyle(tint.opacity(0.88))
+                    .foregroundStyle(tint.opacity(0.9))
                     .fixedSize()
                 if !status.caption.isEmpty {
-                    Circle()
-                        .fill(Color(white: 0.44))
+                    Circle().fill(Color(white: 0.43))
                         .frame(width: 2, height: 2)
                         .accessibilityHidden(true)
                 }
             }
             if !status.caption.isEmpty {
                 Text(status.caption)
-                    .foregroundStyle(Color(white: 0.69))
+                    .foregroundStyle(Color(white: 0.65))
                     .truncationMode(.middle)
-                    .contentTransition(.opacity)
             }
         }
+        .font(.system(size: 11.5, weight: .medium))
+        .lineLimit(1)
     }
 }
 
@@ -255,46 +249,37 @@ private struct ActivitySignal: View {
     }
 }
 
-private struct CameraWing: Shape {
-    func path(in rect: CGRect) -> Path {
-        let radius = min(rect.height / 2, 10)
-        return Path { path in
-            path.move(to: CGPoint(x: rect.maxX, y: rect.minY))
-            path.addLine(to: CGPoint(x: radius, y: rect.minY))
-            path.addQuadCurve(to: CGPoint(x: rect.minX, y: radius), control: .zero)
-            path.addLine(to: CGPoint(x: rect.minX, y: rect.maxY - radius))
-            path.addQuadCurve(to: CGPoint(x: radius, y: rect.maxY), control: CGPoint(x: rect.minX, y: rect.maxY))
-            path.addLine(to: CGPoint(x: rect.maxX, y: rect.maxY))
-            path.closeSubpath()
+private struct CameraShell: Shape {
+    var shoulder: CGFloat
+    var corner: CGFloat
+
+    var animatableData: AnimatablePair<CGFloat, CGFloat> {
+        get { AnimatablePair(shoulder, corner) }
+        set {
+            shoulder = newValue.first
+            corner = newValue.second
         }
     }
-}
-
-private struct ActivityShell: Shape {
-    let join: CGFloat
 
     func path(in rect: CGRect) -> Path {
-        let span = min(join, rect.width)
-        let shoulder = min(10, rect.height / 3)
-        let radius = min(13, rect.height / 2)
-        let right = rect.midX + span / 2
-        let left = rect.midX - span / 2
+        let shoulder = min(shoulder, rect.width / 8, rect.height / 3)
+        let left = rect.minX + shoulder
+        let right = rect.maxX - shoulder
+        let corner = min(corner, (right - left) / 3, rect.height - shoulder)
+
         return Path { path in
-            path.move(to: CGPoint(x: left, y: 0))
-            path.addLine(to: CGPoint(x: right, y: 0))
-            path.addCurve(to: CGPoint(x: rect.maxX, y: shoulder),
-                          control1: CGPoint(x: right, y: shoulder * 0.74),
-                          control2: CGPoint(x: rect.maxX, y: shoulder * 0.12))
-            path.addLine(to: CGPoint(x: rect.maxX, y: rect.maxY - radius))
-            path.addQuadCurve(to: CGPoint(x: rect.maxX - radius, y: rect.maxY),
-                              control: CGPoint(x: rect.maxX, y: rect.maxY))
-            path.addLine(to: CGPoint(x: rect.minX + radius, y: rect.maxY))
-            path.addQuadCurve(to: CGPoint(x: rect.minX, y: rect.maxY - radius),
-                              control: CGPoint(x: rect.minX, y: rect.maxY))
-            path.addLine(to: CGPoint(x: rect.minX, y: shoulder))
-            path.addCurve(to: CGPoint(x: left, y: 0),
-                          control1: CGPoint(x: rect.minX, y: shoulder * 0.12),
-                          control2: CGPoint(x: left, y: shoulder * 0.74))
+            path.move(to: .zero)
+            path.addLine(to: CGPoint(x: rect.maxX, y: rect.minY))
+            path.addQuadCurve(to: CGPoint(x: right, y: shoulder),
+                              control: CGPoint(x: right, y: rect.minY))
+            path.addLine(to: CGPoint(x: right, y: rect.maxY - corner))
+            path.addQuadCurve(to: CGPoint(x: right - corner, y: rect.maxY),
+                              control: CGPoint(x: right, y: rect.maxY))
+            path.addLine(to: CGPoint(x: left + corner, y: rect.maxY))
+            path.addQuadCurve(to: CGPoint(x: left, y: rect.maxY - corner),
+                              control: CGPoint(x: left, y: rect.maxY))
+            path.addLine(to: CGPoint(x: left, y: shoulder))
+            path.addQuadCurve(to: .zero, control: CGPoint(x: left, y: rect.minY))
             path.closeSubpath()
         }
     }

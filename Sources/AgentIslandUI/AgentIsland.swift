@@ -31,13 +31,13 @@ public struct AgentIsland: View {
             self.depth = depth
         }
 
-        public var attachmentInset: CGFloat { max(0, depth - 2) }
-        public var previewWidth: CGFloat { depth > 0 ? max(185, width + 12) : 197 }
-        public var previewHeight: CGFloat { 34 }
-        public var expandedWidthLimit: CGFloat { depth > 0 ? max(226, width + 45) : 244 }
-        public var expandedHeight: CGFloat { 36 }
-        public var tabHeight: CGFloat { depth > 0 ? depth : 22 }
-        public var hoverWidth: CGFloat { depth > 0 ? width + 54 : 88 }
+        public var compactWidth: CGFloat { depth > 0 ? width + 54 : 70 }
+        public var previewWidth: CGFloat { depth > 0 ? max(221, width + 60) : 218 }
+        public var previewHeight: CGFloat { 43 }
+        public var expandedWidthLimit: CGFloat { depth > 0 ? max(264, width + 102) : 265 }
+        public var expandedHeight: CGFloat { 52 }
+        public var tabHeight: CGFloat { depth > 0 ? depth : 23 }
+        public var hoverWidth: CGFloat { compactWidth + 8 }
     }
 
     @Environment(\.accessibilityReduceMotion) private var systemReduceMotion
@@ -158,7 +158,7 @@ private struct IslandTextWidth: PreferenceKey {
     }
 }
 
-private struct StatusTransition: Transition {
+struct StatusTransition: Transition {
     let reduced: Bool
 
     func body(content: Content, phase: TransitionPhase) -> some View {
@@ -193,7 +193,7 @@ private struct IslandOutline: Shape {
     }
 }
 
-private struct PixelGlyph: View {
+struct PixelGlyph: View {
     let phase: AgentStatus.Phase
     let reduced: Bool
 
