@@ -5,8 +5,8 @@
 <p align="center">Live agent activity at the top of your Mac.</p>
 
 <p align="center">
-  <a href="https://github.com/jaskirat1616/agent-tab/releases/download/v0.2.0/agent-tab-demo.mp4">
-    <img src="Assets/Demo/demo-poster.jpg" width="880" alt="Watch a 16-second macOS demo of Agent Tab following Codex, Claude, and Devin">
+  <a href="https://github.com/jaskirat1616/agent-tab/releases/download/v0.2.1/agent-tab-screen-recording.mp4">
+    <img src="Assets/Demo/screen-recording.jpg" width="880" alt="Watch a macOS screen recording of Agent Tab following Codex, Claude, and Devin">
   </a>
 </p>
 
@@ -22,7 +22,7 @@ Run several agents at once, even multiple sessions of the same CLI. The compact 
 
 | Concurrent sessions | Idle butterfly |
 | --- | --- |
-| <img src="Assets/Demo/sessions.png" width="400" alt="Two Claude sessions, Gemini, and Devin sharing the notch, with an approval request in focus"> | <img src="Assets/Demo/butterfly.gif" width="400" alt="A lilac ASCII butterfly flaps its wings when Agent Tab is idle"> |
+| <img src="Assets/Demo/sessions.png" width="400" alt="Two Claude sessions, Gemini, and Devin sharing the notch, with an approval request in focus"> | <img src="Assets/Demo/butterfly.gif" width="400" alt="Color and ASCII characters shift across the idle butterfly's wings"> |
 
 ## Install
 
@@ -83,7 +83,7 @@ Supported phases are `thinking`, `planning`, `reading`, `writing`, `running`, `t
 
 - **Display** controls auto-hide, display coverage, hover delay, activity previews, and launch at login.
 - **Agents** manages optional live integrations.
-- **Idle** lets you pick Butterfly, Starfield, Rain, Rotate all, or Off. When active sessions go idle, the notch shows the selected ASCII animation. With Reduce Motion enabled, it shows a still frame.
+- **Idle** lets you pick Butterfly, ASCII Field, Starfield, Rain, Rotate all, or Off. When active sessions go idle, the notch shows the selected animation. Butterfly and ASCII Field use a color-shifting character grid inspired by [General Intuition](https://www.generalintuition.com/). With Reduce Motion enabled, the notch shows a still frame.
 
 ## Development
 
