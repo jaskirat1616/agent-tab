@@ -32,8 +32,10 @@ public struct AgentIsland: View {
         }
 
         public var attachmentInset: CGFloat { max(0, depth - 2) }
-        public var expandedWidthLimit: CGFloat { depth > 0 ? max(268, width + 70) : 286 }
-        public var expandedHeight: CGFloat { 54 }
+        public var previewWidth: CGFloat { depth > 0 ? max(185, width + 12) : 197 }
+        public var previewHeight: CGFloat { 34 }
+        public var expandedWidthLimit: CGFloat { depth > 0 ? max(226, width + 45) : 244 }
+        public var expandedHeight: CGFloat { 36 }
         public var tabHeight: CGFloat { depth > 0 ? depth : 22 }
         public var hoverWidth: CGFloat { depth > 0 ? width + 54 : 88 }
     }

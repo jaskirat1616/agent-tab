@@ -247,9 +247,19 @@ private final class DisplayIsland {
 
     func updateHover(_ point: CGPoint, autoHide: Bool, peekUntil: Date, now: Date) {
         let frame = panel.frame
-        let compact = presentation.mode == .compact
-        let targetWidth = compact ? notch.hoverWidth : frame.width - 10
-        let targetHeight = compact ? notch.tabHeight + 8 : notch.attachmentInset + notch.expandedHeight + 7
+        let targetWidth: CGFloat
+        let targetHeight: CGFloat
+        switch presentation.mode {
+        case .compact:
+            targetWidth = notch.hoverWidth
+            targetHeight = notch.tabHeight + 8
+        case .preview:
+            targetWidth = min(frame.width, notch.previewWidth + 10)
+            targetHeight = notch.attachmentInset + notch.previewHeight + 7
+        case .expanded:
+            targetWidth = frame.width - 10
+            targetHeight = notch.attachmentInset + notch.expandedHeight + 7
+        }
         let target = CGRect(x: frame.midX - targetWidth / 2, y: frame.maxY - targetHeight,
                             width: targetWidth, height: targetHeight + 1)
         if autoHide && target.contains(point) {

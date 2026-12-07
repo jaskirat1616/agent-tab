@@ -6,6 +6,7 @@ struct NotchActivity: View {
     let mode: AgentIsland.DisplayMode
     let source: String?
     let reduced: Bool
+    @State private var detailWidth: CGFloat = 0
 
     private var hasCamera: Bool { notch.depth > 0 }
     private var expanded: Bool { mode == .expanded }
@@ -18,8 +19,9 @@ struct NotchActivity: View {
     var body: some View {
         GeometryReader { geometry in
             let room = max(0, geometry.size.width - 20)
-            let width = min(room, expanded ? notch.expandedWidthLimit : max(212, notch.width + 22))
-            let height: CGFloat = expanded ? notch.expandedHeight : 40
+            let previewWidth = min(room, notch.previewWidth)
+            let width = expanded ? min(room, notch.expandedWidthLimit, max(previewWidth, detailWidth)) : previewWidth
+            let height = expanded ? notch.expandedHeight : notch.previewHeight
 
             ZStack(alignment: .top) {
                 if hasCamera {
@@ -38,8 +40,9 @@ struct NotchActivity: View {
 
                 if mode != .compact {
                     let shape = ActivityShell(join: hasCamera ? max(0, notch.width - 14) : width)
-                    activityRow
+                    activityRow(showsSource: expanded)
                         .frame(width: width, height: height)
+                        .animation(motion, value: width)
                         .background {
                             if hasCamera {
                                 shape.fill(.black)
@@ -51,11 +54,11 @@ struct NotchActivity: View {
                                         }
                                     }
                                     .clipShape(shape)
-                                    .shadow(color: .black.opacity(0.20), radius: 5, x: 0, y: 3)
+                                    .shadow(color: .black.opacity(0.18), radius: 3, x: 0, y: 2)
                             } else {
                                 RoundedRectangle(cornerRadius: 16)
                                     .fill(.black)
-                                    .shadow(color: .black.opacity(0.20), radius: 5, x: 0, y: 3)
+                                    .shadow(color: .black.opacity(0.18), radius: 3, x: 0, y: 2)
                             }
                         }
                         .padding(.top, hasCamera ? notch.attachmentInset : 4)
@@ -66,6 +69,18 @@ struct NotchActivity: View {
             .animation(motion, value: mode)
         }
         .frame(height: notch.attachmentInset + notch.expandedHeight + 10)
+        .background {
+            activityRow(showsSource: true)
+                .fixedSize()
+                .hidden()
+                .background {
+                    GeometryReader { size in
+                        Color.clear.preference(key: DetailWidth.self, value: size.size.width)
+                    }
+                }
+                .accessibilityHidden(true)
+        }
+        .onPreferenceChange(DetailWidth.self) { detailWidth = $0 }
     }
 
     private var compactWings: some View {
@@ -84,53 +99,64 @@ struct NotchActivity: View {
         .accessibilityHidden(true)
     }
 
-    private var activityRow: some View {
-        let iconSize: CGFloat = expanded ? 32 : 26
-        let showsSource = expanded && source.map {
-            $0.caseInsensitiveCompare(status.caption) != .orderedSame
-                && ("\($0) CLI").caseInsensitiveCompare(status.caption) != .orderedSame
-        } == true
-        return HStack(spacing: 9) {
-            PixelFace(phase: status.phase, tint: tint, reduced: reduced, faceSize: expanded ? 17 : 14)
-                .frame(width: iconSize, height: iconSize)
-                .background(tint.opacity(0.13), in: .rect(cornerRadius: expanded ? 10 : 8))
-                .overlay {
-                    RoundedRectangle(cornerRadius: expanded ? 10 : 8)
-                        .strokeBorder(tint.opacity(0.13), lineWidth: 1)
-                }
+    private func activityRow(showsSource: Bool) -> some View {
+        HStack(spacing: 7) {
+            PixelFace(phase: status.phase, tint: tint, reduced: reduced, faceSize: 13)
+                .frame(width: 22, height: 22)
+                .background(tint.opacity(0.10), in: .rect(cornerRadius: 7))
 
-            VStack(alignment: .leading, spacing: 2) {
+            VStack(alignment: .leading, spacing: 1) {
                 Text(status.title)
-                    .font(.system(size: expanded ? 14 : 12.5, weight: .semibold))
+                    .font(.system(size: 12.5, weight: .semibold))
                     .foregroundStyle(.white)
                     .lineLimit(1)
                     .contentTransition(.opacity)
-                if !status.caption.isEmpty {
-                    Text(status.caption)
-                        .font(.system(size: expanded ? 11 : 10.5, weight: .medium))
-                        .foregroundStyle(Color(white: 0.66))
+
+                if !status.caption.isEmpty || (showsSource && source != nil) {
+                    detailLine(showsSource: showsSource)
+                        .font(.system(size: 10.5, weight: .medium))
                         .lineLimit(1)
-                        .truncationMode(.middle)
-                        .contentTransition(.opacity)
                 }
             }
             .frame(maxWidth: .infinity, alignment: .leading)
+        }
+        .padding(.horizontal, 10)
+        .animation(.easeInOut(duration: 0.16), value: status)
+    }
 
-            if showsSource, let source {
-                Text(source)
-                    .font(.system(size: 9, weight: .semibold))
-                    .foregroundStyle(Color(white: 0.74))
-                    .lineLimit(1)
-                    .padding(.horizontal, 7)
-                    .padding(.vertical, 4)
-                    .background(Color(white: 0.13), in: .capsule)
+    private func detailLine(showsSource: Bool) -> some View {
+        let provider = showsSource ? source : nil
+        let duplicatesCaption = provider.map {
+            $0.caseInsensitiveCompare(status.caption) == .orderedSame
+                || "\($0) CLI".caseInsensitiveCompare(status.caption) == .orderedSame
+        } ?? false
+
+        return HStack(spacing: 4) {
+            if let provider, !duplicatesCaption {
+                Text(provider)
+                    .foregroundStyle(tint.opacity(0.88))
                     .fixedSize()
-                    .accessibilityHidden(true)
-                    .transition(.opacity)
+                if !status.caption.isEmpty {
+                    Circle()
+                        .fill(Color(white: 0.44))
+                        .frame(width: 2, height: 2)
+                        .accessibilityHidden(true)
+                }
+            }
+            if !status.caption.isEmpty {
+                Text(status.caption)
+                    .foregroundStyle(Color(white: 0.69))
+                    .truncationMode(.middle)
+                    .contentTransition(.opacity)
             }
         }
-        .padding(.horizontal, expanded ? 13 : 10)
-        .animation(.easeInOut(duration: 0.16), value: status)
+    }
+}
+
+private struct DetailWidth: PreferenceKey {
+    static let defaultValue: CGFloat = 0
+    static func reduce(value: inout CGFloat, nextValue: () -> CGFloat) {
+        value = max(value, nextValue())
     }
 }
 
@@ -249,8 +275,8 @@ private struct ActivityShell: Shape {
 
     func path(in rect: CGRect) -> Path {
         let span = min(join, rect.width)
-        let shoulder = min(12, rect.height / 3)
-        let radius = min(17, rect.height / 2)
+        let shoulder = min(10, rect.height / 3)
+        let radius = min(13, rect.height / 2)
         let right = rect.midX + span / 2
         let left = rect.midX - span / 2
         return Path { path in
