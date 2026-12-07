@@ -7,15 +7,18 @@ public struct IslandDemo: View {
     @State private var playing = false
 
     private static let steps: [(status: AgentStatus, duration: Double)] = [
-        (.init(.thinking, title: "Thinking", caption: "Read app-sidebar.tsx  219 lines"), 3.5),
-        (.init(.reading, title: "Reading file", caption: "Read app-sidebar.tsx  219 lines"), 1.5),
-        (.init(.reading, title: "Reading file", caption: "Read tooltip.tsx  63 lines"), 2.2),
-        (.init(.reading, title: "Reading input.tsx", caption: "Read tooltip.tsx  63 lines"), 1.5),
-        (.init(.thinking, title: "Thinking", caption: "Read input.tsx  23 lines"), 2.5),
-        (.init(.reading, title: "Reading file", caption: "Read input.tsx  23 lines"), 3.8),
-        (.init(.thinking, title: "Thinking", caption: "Read sidebar.tsx  741 lines"), 2.8),
-        (.init(.responding, title: "Responding", caption: "Read sidebar.tsx  741 lines"), 1.6),
-        (.init(.writing, title: "Creating prototype", caption: "Read sidebar.tsx  741 lines"), 8)
+        (.init(.thinking, title: "Thinking", caption: "Devin CLI · Pupil_Geometry_Studio"), 2.4),
+        (.init(.planning, title: "Planning", caption: "Mapping notch animations"), 2.2),
+        (.init(.reading, title: "Reading files", caption: "IdleArtwork.swift · 219 lines"), 2.0),
+        (.init(.writing, title: "Editing files", caption: "NotchActivity.swift"), 3.2),
+        (.init(.running, title: "Building", caption: "swift build -c release"), 2.4),
+        (.init(.testing, title: "Running tests", caption: "AgentTab · 14 specs"), 2.2),
+        (.init(.networking, title: "Looking up info", caption: "Fetching docs"), 2.0),
+        (.init(.agents, title: "Working with subagents", caption: "2 parallel workers"), 2.2),
+        (.init(.waiting, title: "Waiting for approval", caption: "exec · install-macos.sh"), 2.4),
+        (.init(.responding, title: "Responding", caption: "Devin CLI"), 2.0),
+        (.init(.complete, title: "Done", caption: "All checks passed"), 2.4),
+        (.init(.failed, title: "Command failed", caption: "exit 1"), 2.2)
     ]
 
     public init() {}

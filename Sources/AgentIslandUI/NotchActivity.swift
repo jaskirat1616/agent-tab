@@ -96,7 +96,7 @@ struct NotchActivity: View {
                 if idle {
                     IdleArtwork(idleAnimation, compact: true)
                 } else {
-                    PixelFace(phase: status.phase, tint: tint, reduced: reduced, faceSize: 12)
+                    PixelFace(phase: status.phase, tint: tint, reduced: reduced, faceSize: 13.5)
                 }
             }
             .frame(width: 16)
@@ -263,12 +263,11 @@ private struct PixelFace: View {
 
     var body: some View {
         Group {
-            if reduced || !phase.isAnimated {
-                face(blink: false)
+            if reduced {
+                face(beat: 0)
             } else {
-                TimelineView(.periodic(from: .now, by: 0.18)) { timeline in
-                    let beat = Int(timeline.date.timeIntervalSinceReferenceDate / 0.18)
-                    face(blink: beat % 17 == 16)
+                TimelineView(.periodic(from: .now, by: 0.14)) { timeline in
+                    face(beat: Int(timeline.date.timeIntervalSinceReferenceDate / 0.14))
                 }
             }
         }
@@ -276,19 +275,155 @@ private struct PixelFace: View {
         .accessibilityHidden(true)
     }
 
-    private func face(blink: Bool) -> some View {
-        Canvas { context, size in
-            let step = size.width / 5
-            let filled = [0b01110, 0b11111, 0b11111, 0b11111, 0b01110]
-            for (row, mask) in filled.enumerated() {
-                for column in 0..<5 where mask & (1 << column) != 0 {
-                    let eye = row == 2 && (column == 1 || column == 3)
-                    if eye && !blink && phase != .complete { continue }
-                    if row == 3 && column == 2 && phase != .waiting { continue }
-                    let frame = CGRect(x: CGFloat(column) * step + 0.30, y: CGFloat(row) * step + 0.30,
-                                       width: step - 0.60, height: step - 0.60)
-                    let mark = Path(roundedRect: frame, cornerRadius: 0.45)
-                    context.fill(mark, with: .color(eye ? tint.opacity(0.35) : tint))
+    private func face(beat: Int) -> some View {
+        let bounce: CGFloat = {
+            guard !reduced else { return 0 }
+            switch phase {
+            case .writing, .running: return beat % 2 == 0 ? -0.6 : 0.4
+            case .waiting: return beat % 4 == 0 ? -1.0 : 0
+            case .failed: return beat % 6 == 0 ? 0.6 : 0
+            default: return 0
+            }
+        }()
+
+        return Canvas { context, size in
+            let cols = 7
+            let step = size.width / CGFloat(cols)
+
+            func plot(_ col: Int, _ row: Int, color: Color) {
+                guard col >= 0, col < cols, row >= 0, row < cols else { return }
+                let frame = CGRect(
+                    x: CGFloat(col) * step + 0.22,
+                    y: CGFloat(row) * step + 0.22 + bounce,
+                    width: step - 0.44,
+                    height: step - 0.44
+                )
+                context.fill(Path(roundedRect: frame, cornerRadius: 0.4), with: .color(color))
+            }
+
+            let head: [UInt8] = [
+                0b0000000,
+                0b0111110,
+                0b1111111,
+                0b1111111,
+                0b1111111,
+                0b1111111,
+                0b0111110
+            ]
+            for row in 0..<cols {
+                for col in 0..<cols where (head[row] & (1 << (6 - col))) != 0 {
+                    plot(col, row, color: tint)
+                }
+            }
+
+            let dark = Color.black.opacity(0.88)
+            let bright = Color.white
+            let blink = !reduced && (beat % 19 == 18)
+
+            switch phase {
+            case .complete:
+                // "Deal with it" pixel sunglasses dropping onto the eyes + happy grin
+                let shadesRow = reduced ? 3 : min(3, (beat % 16) < 2 ? 2 : 3)
+                for c in 1...5 { plot(c, shadesRow, color: dark) }
+                plot(2, shadesRow, color: Color(white: 0.18))
+                plot(4, shadesRow, color: Color(white: 0.18))
+                if beat % 6 == 0 { plot(1, shadesRow, color: bright.opacity(0.85)) }
+                if beat % 6 == 1 { plot(2, shadesRow, color: bright.opacity(0.85)) }
+                plot(2, 5, color: dark)
+                plot(3, 5, color: dark)
+                plot(4, 5, color: dark)
+
+            case .failed:
+                // Classic X_X dizzy eyes + spinning yellow star on top
+                plot(1, 2, color: dark); plot(2, 3, color: dark); plot(1, 4, color: dark)
+                plot(5, 2, color: dark); plot(4, 3, color: dark); plot(5, 4, color: dark)
+                plot(3, 5, color: dark)
+                let starX = [2, 3, 4, 3][abs(beat) % 4]
+                plot(starX, 0, color: Color(red: 1, green: 0.88, blue: 0.35))
+
+            case .waiting:
+                // Startled wide O_O eyes blinking rapidly + top alert pip
+                if beat % 5 != 4 {
+                    plot(2, 3, color: dark); plot(2, 4, color: dark)
+                    plot(4, 3, color: dark); plot(4, 4, color: dark)
+                } else {
+                    plot(2, 3, color: dark); plot(4, 3, color: dark)
+                }
+                plot(3, 5, color: dark)
+                if beat % 2 == 0 { plot(3, 0, color: bright) }
+
+            case .reading:
+                // Speed-reading eyes zipping left to right
+                let shift = [0, 0, 1, 1, 2][abs(beat) % 5]
+                let leftEye = 1 + shift
+                let rightEye = min(5, 3 + shift)
+                plot(leftEye, 3, color: dark)
+                plot(rightEye, 3, color: dark)
+                plot(3, 5, color: dark.opacity(0.65))
+
+            case .writing:
+                // Hyped sparkly coding eyes + happy mouth
+                plot(2, 3, color: dark); plot(4, 3, color: dark)
+                if beat % 2 == 0 {
+                    plot(2, 2, color: bright.opacity(0.8))
+                    plot(4, 2, color: bright.opacity(0.8))
+                }
+                plot(2, 5, color: dark); plot(3, 5, color: dark); plot(4, 5, color: dark)
+
+            case .running:
+                // Cool turbo visor shades sweeping a glint
+                for c in 1...5 { plot(c, 3, color: dark) }
+                let glint = 1 + (abs(beat) % 5)
+                plot(glint, 3, color: bright.opacity(0.85))
+                plot(3, 5, color: dark)
+
+            case .testing:
+                // Suspicious detective squint scanning side to side
+                let off = (beat / 3) % 2
+                plot(1 + off, 3, color: dark); plot(2 + off, 3, color: dark)
+                plot(4 + off, 3, color: dark); plot(5 + off, 3, color: dark)
+                plot(3, 5, color: dark)
+
+            case .responding:
+                // Animated chattering mouth
+                plot(2, 3, color: dark); plot(4, 3, color: dark)
+                if beat % 2 == 0 {
+                    plot(2, 5, color: dark); plot(3, 5, color: dark); plot(4, 5, color: dark)
+                } else {
+                    plot(3, 4, color: dark); plot(3, 5, color: dark)
+                }
+
+            case .planning:
+                // Blinking golden lightbulb pixel above head
+                plot(2, 3, color: dark); plot(4, 3, color: dark)
+                plot(3, 5, color: dark)
+                let bulbOn = (beat / 2) % 2 == 0
+                plot(3, 0, color: bulbOn ? Color(red: 1, green: 0.90, blue: 0.35) : tint.opacity(0.35))
+
+            case .networking:
+                // Pulsing antenna signal above head
+                plot(2, 3, color: dark); plot(4, 3, color: dark)
+                plot(3, 0, color: beat % 3 == 0 ? bright : tint.opacity(0.5))
+                if beat % 3 == 1 {
+                    plot(2, 0, color: tint.opacity(0.6))
+                    plot(4, 0, color: tint.opacity(0.6))
+                }
+
+            case .agents:
+                // Looking around + twin spark dots overhead
+                let off = (beat / 4) % 2
+                plot(2 + off, 3, color: dark); plot(4 + off, 3, color: dark)
+                plot(beat % 2 == 0 ? 1 : 5, 0, color: Color(red: 1, green: 0.62, blue: 0.86))
+
+            case .thinking:
+                // Darting eyes + blinking galaxy brain spark
+                let look = [0, 0, 1, 1, 0, -1, -1][abs(beat / 2) % 7]
+                if !blink {
+                    plot(2 + look, 3, color: dark)
+                    plot(4 + look, 3, color: dark)
+                }
+                if beat % 3 != 0 {
+                    plot(5, 0, color: Color(red: 1, green: 0.82, blue: 0.55))
                 }
             }
         }
@@ -302,19 +437,12 @@ private struct ActivitySignal: View {
 
     var body: some View {
         Group {
-            if phase == .waiting {
-                Image(systemName: "pause.fill").font(.system(size: 8, weight: .bold))
-            } else if phase == .failed {
-                Image(systemName: "exclamationmark").font(.system(size: 9, weight: .bold))
-            } else if phase == .complete {
-                Circle()
-                    .fill(tint.opacity(0.8))
-                    .frame(width: 4, height: 4)
-            } else if reduced {
-                dots(index: 1)
+            if reduced {
+                staticSignal
             } else {
-                TimelineView(.periodic(from: .now, by: 0.20)) { timeline in
-                    dots(index: Int(timeline.date.timeIntervalSinceReferenceDate / 0.20) % 3)
+                TimelineView(.periodic(from: .now, by: 0.14)) { timeline in
+                    let beat = Int(timeline.date.timeIntervalSinceReferenceDate / 0.14)
+                    animatedSignal(beat: beat)
                 }
             }
         }
@@ -322,14 +450,91 @@ private struct ActivitySignal: View {
         .accessibilityHidden(true)
     }
 
-    private func dots(index: Int) -> some View {
-        HStack(spacing: 2.5) {
-            ForEach(0..<3) { dot in
-                Circle()
-                    .fill(tint.opacity(dot == index ? 1 : 0.33))
-                    .frame(width: 2.7, height: 2.7)
+    @ViewBuilder
+    private var staticSignal: some View {
+        switch phase {
+        case .waiting:
+            Image(systemName: "pause.fill").font(.system(size: 8, weight: .bold))
+        case .failed:
+            Image(systemName: "exclamationmark").font(.system(size: 9, weight: .bold))
+        case .complete:
+            Circle().fill(tint.opacity(0.85)).frame(width: 4.5, height: 4.5)
+        default:
+            equalizer(heights: [4, 7, 5])
+        }
+    }
+
+    @ViewBuilder
+    private func animatedSignal(beat: Int) -> some View {
+        switch phase {
+        case .waiting:
+            Image(systemName: "exclamationmark")
+                .font(.system(size: 9.5, weight: .black))
+                .scaleEffect(beat % 4 < 2 ? 1.12 : 0.88)
+                .opacity(beat % 4 < 2 ? 1 : 0.55)
+        case .failed:
+            Image(systemName: "xmark")
+                .font(.system(size: 8.5, weight: .black))
+                .offset(x: beat % 5 == 0 ? 0.8 : 0)
+        case .complete:
+            Image(systemName: "sparkle")
+                .font(.system(size: 9, weight: .bold))
+                .scaleEffect(beat % 6 == 0 ? 1.15 : 0.9)
+                .opacity(beat % 6 == 0 ? 1 : 0.72)
+        case .running, .testing, .responding:
+            let h1: CGFloat = [3, 7, 10, 5, 8, 4][abs(beat) % 6]
+            let h2: CGFloat = [9, 4, 6, 10, 4, 8][abs(beat) % 6]
+            let h3: CGFloat = [5, 9, 3, 7, 10, 6][abs(beat) % 6]
+            equalizer(heights: [h1, h2, h3])
+        case .reading, .networking:
+            let pos = abs(beat) % 4
+            let index = pos == 3 ? 1 : pos
+            HStack(spacing: 2.2) {
+                ForEach(0..<3, id: \.self) { dot in
+                    Circle()
+                        .fill(tint.opacity(dot == index ? 1 : 0.28))
+                        .frame(width: dot == index ? 3.4 : 2.4, height: dot == index ? 3.4 : 2.4)
+                }
+            }
+        case .writing:
+            let active = abs(beat) % 3
+            HStack(spacing: 2) {
+                ForEach(0..<3, id: \.self) { idx in
+                    RoundedRectangle(cornerRadius: 0.6)
+                        .fill(idx == active ? Color.white : tint.opacity(0.45))
+                        .frame(width: 2.4, height: idx == active ? 6.5 : 3.2)
+                }
+            }
+        case .thinking, .planning, .agents:
+            let orbit = abs(beat) % 4
+            VStack(spacing: 2) {
+                HStack(spacing: 2) {
+                    pip(lit: orbit == 0)
+                    pip(lit: orbit == 1)
+                }
+                HStack(spacing: 2) {
+                    pip(lit: orbit == 3)
+                    pip(lit: orbit == 2)
+                }
             }
         }
+    }
+
+    private func equalizer(heights: [CGFloat]) -> some View {
+        HStack(alignment: .bottom, spacing: 1.8) {
+            ForEach(Array(heights.enumerated()), id: \.offset) { _, h in
+                RoundedRectangle(cornerRadius: 0.8)
+                    .fill(tint)
+                    .frame(width: 2.3, height: h)
+            }
+        }
+        .frame(height: 11, alignment: .bottom)
+    }
+
+    private func pip(lit: Bool) -> some View {
+        RoundedRectangle(cornerRadius: 0.7)
+            .fill(lit ? Color.white : tint.opacity(0.32))
+            .frame(width: 3.2, height: 3.2)
     }
 }
 

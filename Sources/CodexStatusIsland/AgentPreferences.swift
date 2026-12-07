@@ -30,7 +30,7 @@ final class AgentPreferences {
         allDisplays = defaults.object(forKey: "AllDisplays") == nil || defaults.bool(forKey: "AllDisplays")
         hoverDelay = defaults.object(forKey: "HoverDelay") as? Double ?? 0.1
         previewDuration = defaults.object(forKey: "PreviewDuration") as? Double ?? 2
-        idleAnimation = defaults.string(forKey: "IdleAnimation").flatMap(IdleAnimation.init(rawValue:)) ?? .butterfly
+        idleAnimation = defaults.string(forKey: "IdleAnimation").flatMap(IdleAnimation.init(rawValue:)) ?? .gremlin
     }
 
     func setLaunchAtLogin(_ enabled: Bool) throws {

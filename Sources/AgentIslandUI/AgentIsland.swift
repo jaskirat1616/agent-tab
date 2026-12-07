@@ -223,60 +223,128 @@ struct PixelGlyph: View {
     let phase: AgentStatus.Phase
     let reduced: Bool
 
-    private static let patterns = [
-        0b000_010_000, 0b000_110_010, 0b001_011_010, 0b110_010_011,
-        0b101_010_101, 0b010_111_010, 0b111_111_111, 0b011_011_010,
-        0b100_110_100, 0b001_111_000, 0b000_010_010, 0b000_001_000
+    private static let framesByPhase: [AgentStatus.Phase: [[UInt8]]] = [
+        .thinking: [
+            [0b00100, 0b01010, 0b10101, 0b01010, 0b00100],
+            [0b01000, 0b00110, 0b01110, 0b01100, 0b00010],
+            [0b00010, 0b01100, 0b01110, 0b00110, 0b01000],
+            [0b10001, 0b01110, 0b01010, 0b01110, 0b10001]
+        ],
+        .planning: [
+            [0b00000, 0b00000, 0b00100, 0b01110, 0b11111],
+            [0b00000, 0b00100, 0b01110, 0b11011, 0b11111],
+            [0b00100, 0b01010, 0b10101, 0b01010, 0b00100],
+            [0b01110, 0b10001, 0b10101, 0b10001, 0b01110]
+        ],
+        .reading: [
+            [0b10000, 0b10111, 0b10000, 0b10110, 0b10000],
+            [0b01000, 0b11011, 0b01000, 0b11010, 0b01000],
+            [0b00100, 0b11101, 0b00100, 0b11100, 0b00100],
+            [0b00010, 0b11110, 0b00010, 0b11010, 0b00010],
+            [0b00001, 0b11101, 0b00001, 0b10101, 0b00001]
+        ],
+        .writing: [
+            [0b00010, 0b00111, 0b01110, 0b11100, 0b11001],
+            [0b00001, 0b00011, 0b00110, 0b01100, 0b11010],
+            [0b00010, 0b00111, 0b01110, 0b11100, 0b10100],
+            [0b00100, 0b01110, 0b11100, 0b11001, 0b10010]
+        ],
+        .running: [
+            [0b10000, 0b01000, 0b00100, 0b01000, 0b10000],
+            [0b01000, 0b00100, 0b00010, 0b00100, 0b01000],
+            [0b10100, 0b01010, 0b00101, 0b01010, 0b10100],
+            [0b01010, 0b00101, 0b10010, 0b00101, 0b01010]
+        ],
+        .testing: [
+            [0b01110, 0b00100, 0b01010, 0b10101, 0b11111],
+            [0b01110, 0b00100, 0b01110, 0b11011, 0b11111],
+            [0b01110, 0b00100, 0b01010, 0b11111, 0b11011],
+            [0b01110, 0b01100, 0b01010, 0b10111, 0b11111]
+        ],
+        .networking: [
+            [0b00000, 0b00000, 0b00100, 0b00000, 0b00000],
+            [0b00000, 0b01110, 0b01010, 0b01110, 0b00000],
+            [0b01110, 0b10001, 0b10101, 0b10001, 0b01110],
+            [0b10001, 0b00000, 0b00100, 0b00000, 0b10001]
+        ],
+        .agents: [
+            [0b11000, 0b11000, 0b00000, 0b00011, 0b00011],
+            [0b00000, 0b11011, 0b11011, 0b00000, 0b00000],
+            [0b00011, 0b00011, 0b00000, 0b11000, 0b11000],
+            [0b00000, 0b11011, 0b11011, 0b00100, 0b00000]
+        ],
+        .responding: [
+            [0b00100, 0b00100, 0b10101, 0b11111, 0b11111],
+            [0b01010, 0b01110, 0b11111, 0b11111, 0b11111],
+            [0b10001, 0b10101, 0b11111, 0b11111, 0b11111],
+            [0b00100, 0b01110, 0b01110, 0b11111, 0b11111]
+        ],
+        .waiting: [
+            [0b00100, 0b00100, 0b00100, 0b00000, 0b00100],
+            [0b01110, 0b00100, 0b00100, 0b00000, 0b01110],
+            [0b00100, 0b00100, 0b00000, 0b00100, 0b00000],
+            [0b10101, 0b00100, 0b00100, 0b00000, 0b00100]
+        ],
+        .complete: [
+            [0b00001, 0b00010, 0b10100, 0b01000, 0b00000],
+            [0b10001, 0b00010, 0b10100, 0b01001, 0b00000]
+        ],
+        .failed: [
+            [0b10001, 0b01010, 0b00100, 0b01010, 0b10001],
+            [0b10010, 0b01010, 0b00100, 0b01010, 0b01001]
+        ]
     ]
-    private static let palette: [Color] = [
-        Color(red: 1, green: 0.71, blue: 0.51),
-        Color(red: 1, green: 0.49, blue: 0.60),
-        Color(red: 0.49, green: 0.79, blue: 1),
-        Color(red: 0.49, green: 0.87, blue: 0.99),
-        Color(red: 0.55, green: 0.88, blue: 0.64),
-        Color(red: 0.78, green: 0.65, blue: 1),
-        Color(red: 1, green: 0.80, blue: 0.47)
+
+    private static let phaseColors: [AgentStatus.Phase: [Color]] = [
+        .thinking: [Color(red: 0.78, green: 0.65, blue: 1), Color(red: 0.56, green: 0.76, blue: 1), Color(red: 0.98, green: 0.58, blue: 0.86)],
+        .planning: [Color(red: 0.78, green: 0.65, blue: 1), Color(red: 0.50, green: 0.88, blue: 0.98), Color(red: 0.66, green: 0.74, blue: 1)],
+        .reading: [Color(red: 0.45, green: 0.82, blue: 1), Color(red: 0.48, green: 0.94, blue: 0.96), Color(red: 0.65, green: 0.75, blue: 1)],
+        .writing: [Color(red: 1, green: 0.52, blue: 0.70), Color(red: 1, green: 0.72, blue: 0.46), Color(red: 0.94, green: 0.56, blue: 0.98)],
+        .running: [Color(red: 0.44, green: 0.94, blue: 0.74), Color(red: 0.52, green: 0.88, blue: 1), Color(red: 0.96, green: 0.86, blue: 0.46)],
+        .testing: [Color(red: 0.52, green: 0.92, blue: 0.68), Color(red: 0.46, green: 0.86, blue: 0.98), Color(red: 0.72, green: 0.96, blue: 0.52)],
+        .networking: [Color(red: 0.44, green: 0.86, blue: 1), Color(red: 0.56, green: 0.72, blue: 1), Color(red: 0.48, green: 0.96, blue: 0.84)],
+        .agents: [Color(red: 0.82, green: 0.62, blue: 1), Color(red: 1, green: 0.60, blue: 0.82), Color(red: 0.54, green: 0.84, blue: 1)],
+        .responding: [Color(red: 0.54, green: 0.86, blue: 1), Color(red: 0.76, green: 0.68, blue: 1), Color(red: 0.54, green: 0.95, blue: 0.82)],
+        .waiting: [Color(red: 1, green: 0.80, blue: 0.40), Color(red: 1, green: 0.62, blue: 0.36), Color(red: 1, green: 0.88, blue: 0.54)],
+        .complete: [Color(red: 0.52, green: 0.94, blue: 0.68), Color(red: 0.62, green: 0.98, blue: 0.82)],
+        .failed: [Color(red: 1, green: 0.46, blue: 0.48), Color(red: 1, green: 0.66, blue: 0.42)]
     ]
 
     var body: some View {
         Group {
-            if reduced || phase == .complete || phase == .failed {
+            if reduced {
                 glyph(frame: 0)
             } else {
-                TimelineView(.periodic(from: .now, by: 0.12)) { timeline in
-                    glyph(frame: Int(timeline.date.timeIntervalSinceReferenceDate / 0.12))
+                let interval = (phase == .complete || phase == .failed) ? 0.38 : 0.13
+                TimelineView(.periodic(from: .now, by: interval)) { timeline in
+                    glyph(frame: Int(timeline.date.timeIntervalSinceReferenceDate / interval))
                 }
             }
         }
-        .frame(width: 14, height: 14)
+        .frame(width: 15, height: 15)
         .accessibilityHidden(true)
     }
 
     private func glyph(frame: Int) -> some View {
-        let offset: Int = switch phase {
-        case .thinking: 0
-        case .planning, .agents: 5
-        case .reading: 2
-        case .writing, .failed: 1
-        case .running, .waiting: 6
-        case .testing, .complete: 4
-        case .networking, .responding: 3
-        }
-        let color = Self.palette[(frame / 9 + offset) % 4]
-        let pattern = phase == .complete ? 0b001_101_010
-            : reduced || phase == .failed ? 0b010_111_010
-            : Self.patterns[(frame + offset) % Self.patterns.count]
+        let frames = Self.framesByPhase[phase] ?? [[0b00100, 0b01110, 0b11111, 0b01110, 0b00100]]
+        let colors = Self.phaseColors[phase] ?? [.white]
+        let matrix = frames[abs(frame) % frames.count]
+        let color = colors[(abs(frame) / 3) % colors.count]
         return Canvas { context, _ in
             var lit = Path()
-            for cell in 0..<9 where pattern & (1 << cell) != 0 {
-                lit.addRect(CGRect(x: (cell % 3) * 5, y: (cell / 3) * 5, width: 4, height: 4))
+            for row in 0..<5 {
+                let bits = matrix[row]
+                for col in 0..<5 where (bits & (1 << (4 - col))) != 0 {
+                    lit.addRoundedRect(in: CGRect(x: Double(col) * 3.0, y: Double(row) * 3.0, width: 2.35, height: 2.35),
+                                       cornerSize: CGSize(width: 0.55, height: 0.55))
+                }
             }
             context.drawLayer { glow in
-                glow.addFilter(.blur(radius: 3.7))
-                glow.fill(lit, with: .color(color))
+                glow.addFilter(.blur(radius: 3.6))
+                glow.fill(lit, with: .color(color.opacity(0.95)))
             }
             context.fill(lit, with: .color(color))
-            context.fill(lit, with: .color(.white.opacity(0.15)))
+            context.fill(lit, with: .color(.white.opacity(0.28)))
         }
     }
 }
@@ -297,24 +365,25 @@ public struct BinaryDrift: View {
         Group {
             if !systemReduceMotion && !reduceMotionOverride {
                 TimelineView(.animation) { timeline in
-                    let elapsed = max(0, timeline.date.timeIntervalSince(start) - 0.55)
+                    let elapsed = max(0, timeline.date.timeIntervalSince(start) - 0.15)
                     Canvas { context, size in
                         for column in 0..<11 {
-                            let delay = Double((column * 7) % 11) * 0.09
+                            let delay = Double((column * 7) % 11) * 0.08
                             let age = elapsed - delay
                             guard age > 0 else { continue }
-                            let travel = max(40, min(size.height * 0.30, 140))
-                            let x = size.width * (0.14 + Double(column) * 0.071)
+                            let travel = max(40, min(size.height * 0.35, 140))
+                            let x = size.width * (0.12 + Double(column) * 0.076)
                             for row in 0..<5 {
-                                let distance = (age * (17 + Double(column % 4) * 5) - Double(row) * 19)
+                                let distance = (age * (20 + Double(column % 4) * 6) - Double(row) * 18)
                                 guard distance >= 0 else { continue }
                                 let rise = distance.truncatingRemainder(dividingBy: travel)
                                 let cycle = Int(distance / travel)
-                                let fade = max(0, min(rise / 12, (travel - rise) / (travel * 0.7), 1))
+                                let fade = max(0, min(rise / 10, (travel - rise) / (travel * 0.65), 1))
                                 let digit = (cycle + row + column * 3) % 2
+                                let color = row == 0 ? Color.white.opacity(fade * 0.36) : ink.opacity(fade * 0.28)
                                 let text = Text(digit == 0 ? "0" : "1")
-                                    .font(.system(size: 12, design: .monospaced))
-                                    .foregroundStyle(ink.opacity(fade * 0.19))
+                                    .font(.system(size: 11.5, weight: row == 0 ? .bold : .regular, design: .monospaced))
+                                    .foregroundStyle(color)
                                 context.draw(text, at: CGPoint(x: x, y: size.height - rise))
                             }
                         }
