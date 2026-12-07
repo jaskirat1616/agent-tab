@@ -221,7 +221,6 @@ private final class DisplayIsland {
     }
 
     func position(on screen: NSScreen) {
-        let top = screen.frame.maxY
         let center: CGFloat
         if screen.safeAreaInsets.top > 0,
            let left = screen.auxiliaryTopLeftArea, let right = screen.auxiliaryTopRightArea {
@@ -233,8 +232,9 @@ private final class DisplayIsland {
             center = screen.frame.midX
         }
 
-        let width = min(370, screen.frame.width)
-        let height = notch.depth + 56
+        let top = screen.frame.maxY - notch.attachmentInset
+        let width = min(((notch.expandedWidthLimit + 32) / 2).rounded(.up) * 2, screen.frame.width)
+        let height = notch.expandedHeight + 13
         presentation.size = CGSize(width: width, height: height)
         panel.setFrame(NSRect(x: center - width / 2, y: top - height, width: width, height: height),
                        display: true)
@@ -248,9 +248,9 @@ private final class DisplayIsland {
         }
         let frame = panel.frame
         let targetWidth = presentation.expanded ? frame.width - 18 : max(78, notch.width + 20)
-        let targetHeight = notch.depth + (presentation.expanded ? 48 : 18)
-        let target = CGRect(x: frame.midX - targetWidth / 2, y: frame.maxY - targetHeight,
-                            width: targetWidth, height: targetHeight)
+        let targetDepth = presentation.expanded ? notch.expandedHeight + 7 : notch.tabHeight + 6
+        let target = CGRect(x: frame.midX - targetWidth / 2, y: frame.maxY - targetDepth,
+                            width: targetWidth, height: notch.attachmentInset + targetDepth)
         if target.contains(point) { hoverUntil = now.addingTimeInterval(0.40) }
         let shouldExpand = now < max(hoverUntil, peekUntil)
         if shouldExpand != presentation.expanded { presentation.expanded = shouldExpand }

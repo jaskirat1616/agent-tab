@@ -26,10 +26,18 @@ public struct AgentIsland: View {
             self.width = width
             self.depth = depth
         }
+
+        public var attachmentInset: CGFloat { max(0, depth - 2) }
+        public var expandedWidthLimit: CGFloat { depth > 0 ? width + 58 : 338 }
+        public var expandedHeight: CGFloat { depth > 0 ? 35 : 43 }
+        public var tabHeight: CGFloat { depth > 0 ? 10 : 13 }
+
+        fileprivate var joinWidth: CGFloat { depth > 0 ? max(48, width - 16) : width }
+        fileprivate var tabWidth: CGFloat { depth > 0 ? joinWidth : max(54, width + 5) }
     }
 
     @Environment(\.accessibilityReduceMotion) private var systemReduceMotion
-    @State private var contentWidth: CGFloat = 200
+    @State private var contentWidth: CGFloat = 0
 
     public let status: AgentStatus
     private let reduceMotionOverride: Bool
@@ -47,35 +55,36 @@ public struct AgentIsland: View {
         self.reduceMotionOverride = reduceMotion
     }
 
-    private var captionHeight: CGFloat { notch == nil ? 17 : 14 }
-    private var titleHeight: CGFloat { notch == nil ? 21 : 18 }
-    private var rowSpacing: CGFloat { notch == nil ? 4 : 2 }
-    private var labelTop: CGFloat { notch.map { max(12, $0.depth + 1) } ?? 16 }
-    private var totalHeight: CGFloat { notch.map { max(48, $0.depth + 42) } ?? 84 }
+    private var fitsCamera: Bool { notch.map { $0.depth > 0 } ?? false }
+    private var captionHeight: CGFloat { fitsCamera ? 12 : (notch == nil ? 17 : 14) }
+    private var titleHeight: CGFloat { fitsCamera ? 16 : (notch == nil ? 21 : 18) }
+    private var rowSpacing: CGFloat { fitsCamera ? 1 : (notch == nil ? 4 : 2) }
+    private var labelTop: CGFloat { fitsCamera ? 4 : (notch == nil ? 16 : 5) }
+    private var totalHeight: CGFloat { notch.map { $0.expandedHeight + 7 } ?? 84 }
 
     public var body: some View {
         GeometryReader { geometry in
-            let available = max(0, geometry.size.width - 32)
-            let minimum = notch.map { max(146, $0.width + 12) } ?? 136
-            let width = min(max(minimum, contentWidth + 28), available)
-            let labelsWidth = max(0, width - 28)
+            let available = min(max(0, geometry.size.width - 32), notch?.expandedWidthLimit ?? .infinity)
+            let minimum = notch.map { max(146, $0.joinWidth) } ?? 136
+            let insets: CGFloat = fitsCamera ? 20 : 28
+            let width = min(max(minimum, contentWidth + insets), available)
+            let labelsWidth = max(0, width - insets)
             let widthAnimation = reduceMotion ? nil : Self.spring
 
             ZStack(alignment: .top) {
                 if let notch {
-                    let tabWidth = min(geometry.size.width, max(54, notch.width + 5))
-                    let tabHeight = max(13, notch.depth + 12)
-                    NotchOutline(neckWidth: notch.width, neckDepth: notch.depth)
+                    let shape = NotchOutline(joinWidth: notch.joinWidth, fitsCamera: fitsCamera)
+                    shape
                         .fill(.black)
                         .overlay {
                             if status.phase == .writing && !collapsed {
                                 BinaryDrift(reduceMotion: reduceMotion, ink: .white)
-                                    .clipShape(NotchOutline(neckWidth: notch.width, neckDepth: notch.depth))
+                                    .clipShape(shape)
                             }
                         }
-                        .frame(width: collapsed ? tabWidth : width,
-                               height: collapsed ? tabHeight : totalHeight - 5)
-                        .shadow(color: .black.opacity(0.14), radius: 5, x: 0, y: 2)
+                        .frame(width: collapsed ? min(geometry.size.width, notch.tabWidth) : width,
+                               height: collapsed ? notch.tabHeight : notch.expandedHeight)
+                        .shadow(color: .black.opacity(0.14), radius: fitsCamera ? 3 : 5, x: 0, y: 2)
                         .animation(widthAnimation, value: width)
                         .animation(widthAnimation, value: collapsed)
 
@@ -83,7 +92,7 @@ public struct AgentIsland: View {
                         PixelGlyph(phase: status.phase, reduced: true, fixedHue: true)
                             .frame(width: 10, height: 10)
                             .scaleEffect(0.62)
-                            .padding(.top, tabHeight - 12)
+                            .padding(.top, fitsCamera ? 1 : 2)
                             .transition(.opacity)
                     }
                 } else {
@@ -100,7 +109,6 @@ public struct AgentIsland: View {
                     .padding(.top, labelTop)
                     .opacity(collapsed ? 0 : 1)
                     .animation(.easeInOut(duration: 0.14), value: collapsed)
-
             }
             .frame(width: geometry.size.width, height: geometry.size.height, alignment: .top)
             .background {
@@ -159,32 +167,32 @@ public struct AgentIsland: View {
     }
 
     private func caption(_ text: String) -> some View {
-        Text(text)
+        let shoulderSafeWidth = notch.flatMap { $0.depth > 0 ? $0.joinWidth - 14 : nil }
+        return Text(text)
             .font(.system(size: notch == nil ? 14 : 11.5))
             .foregroundStyle(Color(white: notch == nil ? 0.59 : 0.69))
             .lineLimit(1)
             .truncationMode(.middle)
+            .frame(maxWidth: shoulderSafeWidth)
     }
 }
 
 private struct NotchOutline: Shape {
-    let neckWidth: CGFloat
-    let neckDepth: CGFloat
+    let joinWidth: CGFloat
+    let fitsCamera: Bool
 
     func path(in rect: CGRect) -> Path {
-        let neck = min(max(neckWidth, 24), rect.width - 4)
-        let left = rect.midX - neck / 2
-        let right = rect.midX + neck / 2
-        let shoulder = max(0, min(neckDepth - 9, rect.height - 12))
-        let shoulderEnd = min(shoulder + 12, rect.height - 7)
-        let radius = min(16, (rect.height - shoulderEnd) * 0.8)
+        let width = min(joinWidth, rect.width)
+        let left = rect.midX - width / 2
+        let right = rect.midX + width / 2
+        let shoulderEnd = min(fitsCamera ? 12 : 10, rect.height * 0.44)
+        let radius = min(fitsCamera ? 12 : 14, rect.height - shoulderEnd)
         return Path { path in
-            path.move(to: CGPoint(x: left, y: 0))
-            path.addLine(to: CGPoint(x: right, y: 0))
-            path.addLine(to: CGPoint(x: right, y: shoulder))
+            path.move(to: CGPoint(x: left, y: rect.minY))
+            path.addLine(to: CGPoint(x: right, y: rect.minY))
             path.addCurve(to: CGPoint(x: rect.maxX, y: shoulderEnd),
-                          control1: CGPoint(x: right, y: shoulder + 8),
-                          control2: CGPoint(x: rect.maxX, y: shoulder + 2))
+                          control1: CGPoint(x: right, y: shoulderEnd * 0.68),
+                          control2: CGPoint(x: rect.maxX, y: shoulderEnd * 0.35))
             path.addLine(to: CGPoint(x: rect.maxX, y: rect.maxY - radius))
             path.addQuadCurve(to: CGPoint(x: rect.maxX - radius, y: rect.maxY),
                               control: CGPoint(x: rect.maxX, y: rect.maxY))
@@ -192,9 +200,9 @@ private struct NotchOutline: Shape {
             path.addQuadCurve(to: CGPoint(x: rect.minX, y: rect.maxY - radius),
                               control: CGPoint(x: rect.minX, y: rect.maxY))
             path.addLine(to: CGPoint(x: rect.minX, y: shoulderEnd))
-            path.addCurve(to: CGPoint(x: left, y: shoulder),
-                          control1: CGPoint(x: rect.minX, y: shoulder + 2),
-                          control2: CGPoint(x: left, y: shoulder + 8))
+            path.addCurve(to: CGPoint(x: left, y: rect.minY),
+                          control1: CGPoint(x: rect.minX, y: shoulderEnd * 0.35),
+                          control2: CGPoint(x: left, y: shoulderEnd * 0.68))
             path.closeSubpath()
         }
     }
