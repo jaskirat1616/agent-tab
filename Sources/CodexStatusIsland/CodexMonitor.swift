@@ -4,15 +4,22 @@ import SQLite3
 
 @MainActor
 final class CodexMonitor {
-    var didUpdate: ((AgentStatus?) -> Void)?
+    var didUpdate: (([AgentSession]) -> Void)?
+
+    private struct Track {
+        var project: String
+        var status = AgentStatus(.thinking, title: "Thinking", caption: "")
+        var presence = AgentPresence.active
+        var turn: String?
+        var caption = ""
+        var updated = Date()
+        var lastPoll = Date.distantPast
+    }
+
     private var loop: Task<Void, Never>?
-    private var activeThread: String?
-    private var recentActivation: String?
-    private var activeTurn: String?
-    private var caption = "Codex CLI"
-    private var lastStatus: AgentStatus?
-    private var finishTime: Date?
-    private static let ready = AgentStatus(.complete, title: "Ready", caption: "Codex CLI")
+    private var tracks: [String: Track] = [:]
+    private var localSources: Set<String> = []
+    private var lastSessions: [AgentSession] = []
 
     func start() {
         guard loop == nil else { return }
@@ -27,60 +34,23 @@ final class CodexMonitor {
 
     private func monitorConnection() async {
         defer {
-            activeThread = nil
-            recentActivation = nil
-            activeTurn = nil
-            finishTime = nil
-            publish(nil)
+            tracks.removeAll()
+            localSources.removeAll()
+            publish()
         }
         do {
             let rpc = try CodexConnection()
             defer { rpc.close() }
-            rpc.didActivateThread = { [weak self] id in self?.recentActivation = id }
             try await rpc.initialize()
-            publish(Self.ready)
-            var nextScan = Date.distantPast
-
             while !Task.isCancelled {
-                if Date() >= nextScan {
-                    let threads: Page<ThreadSummary> = try await rpc.request("thread/list", parameters: [
-                        "limit": 24, "sortKey": "updated_at", "sortDirection": "desc",
-                        "sourceKinds": ["cli", "exec", "vscode"],
-                        "modelProviders": [], "useStateDbOnly": true
-                    ])
-                    let candidates = threads.data.filter { $0.status.type == "active" }
-                    let current = candidates.first { $0.id == activeThread }
-                    let newlyActive = candidates.first { $0.id == recentActivation && $0.isCLI(home: rpc.home) }
-
-                    if let selected = newlyActive, selected.id != activeThread {
-                        begin(selected.id)
-                        try await refresh(selected, on: rpc)
-                    } else if let current {
-                        try await refresh(current, on: rpc)
-                    } else if let thread = activeThread {
-                        let turns = try await listTurns(rpc, thread: thread)
-                        activeThread = nil
-                        activeTurn = nil
-                        if recentActivation == thread { recentActivation = nil }
-                        finishTime = Date().addingTimeInterval(1.65)
-                        switch turns.data.first?.status {
-                        case "failed": publish(.init(.failed, title: "Turn failed", caption: caption))
-                        case "interrupted": publish(.init(.complete, title: "Interrupted", caption: caption))
-                        case "completed": publish(.init(.complete, title: "Done", caption: caption))
-                        default: publish(Self.ready)
-                        }
-                    } else if finishTime == nil, let selected = candidates.first(where: { $0.isCLI(home: rpc.home) }) {
-                        begin(selected.id)
-                        try await refresh(selected, on: rpc)
-                    }
-                    nextScan = Date().addingTimeInterval(activeThread == nil ? 0.85 : 0.22)
-                }
-
-                if let end = finishTime, Date() >= end {
-                    finishTime = nil
-                    publish(Self.ready)
-                }
-                try await Task.sleep(for: .milliseconds(90))
+                let threads: Page<ThreadSummary> = try await rpc.request("thread/list", parameters: [
+                    "limit": 48, "sortKey": "updated_at", "sortDirection": "desc",
+                    "sourceKinds": ["cli", "exec", "vscode"], "modelProviders": [], "useStateDbOnly": true
+                ])
+                try await scan(threads.data, on: rpc)
+                publish()
+                try await Task.sleep(for: tracks.values.contains(where: { $0.presence == .active })
+                                     ? .milliseconds(280) : .milliseconds(700))
             }
         } catch {
             if CommandLine.arguments.contains("--trace-status") {
@@ -90,21 +60,60 @@ final class CodexMonitor {
         }
     }
 
-    private func begin(_ thread: String) {
-        activeThread = thread
-        activeTurn = nil
-        caption = "Codex CLI"
-        finishTime = nil
-        publish(.init(.thinking, title: "Thinking", caption: caption))
-    }
+    private func scan(_ threads: [ThreadSummary], on rpc: CodexConnection) async throws {
+        let now = Date()
+        let candidates = threads.filter { thread in
+            guard thread.status.type == "active" || tracks[thread.id] != nil else { return false }
+            if localSources.contains(thread.id) { return true }
+            guard thread.isCLI(home: rpc.home) else { return false }
+            localSources.insert(thread.id)
+            return true
+        }
+        let existing = Dictionary(uniqueKeysWithValues: candidates.map { ($0.id, $0.status.type) })
 
-    private func refresh(_ thread: ThreadSummary, on rpc: CodexConnection) async throws {
-        let flags = thread.status.activeFlags ?? []
-        if flags.contains("waitingOnApproval") || flags.contains("waitingOnUserInput") {
-            let title = flags.contains("waitingOnApproval") ? "Waiting for approval" : "Waiting for input"
-            publish(.init(.waiting, title: title, caption: caption))
-        } else {
-            try await refreshTurn(rpc, thread: thread.id)
+        for thread in candidates where thread.status.type == "active" {
+            if tracks[thread.id] == nil {
+                tracks[thread.id] = Track(project: AgentSession.projectName(thread.cwd))
+            }
+        }
+        for id in Array(tracks.keys) {
+            guard let track = tracks[id], existing[id] != "active" else { continue }
+            if track.presence == .active {
+                let turns = try await listTurns(rpc, thread: id)
+                let outcome = turns.data.first
+                if outcome?.id == track.turn || track.turn == nil {
+                    switch outcome?.status {
+                    case "failed": update(id, .init(.failed, title: "Turn failed", caption: track.caption), .finished)
+                    case "interrupted": update(id, .init(.complete, title: "Interrupted", caption: track.caption), .finished)
+                    case "completed": update(id, .init(.complete, title: "Done", caption: track.caption), .finished)
+                    default: update(id, .init(.complete, title: "Ready", caption: ""), .idle)
+                    }
+                } else {
+                    update(id, .init(.complete, title: "Ready", caption: ""), .idle)
+                }
+            } else if track.presence == .finished && now.timeIntervalSince(track.updated) < 3.2 {
+                continue
+            } else if existing[id] == "idle" {
+                update(id, .init(.complete, title: "Ready", caption: ""), .idle)
+            } else {
+                tracks.removeValue(forKey: id)
+                localSources.remove(id)
+            }
+        }
+
+        let active = candidates.filter { $0.status.type == "active" }.sorted {
+            (tracks[$0.id]?.lastPoll ?? .distantPast) < (tracks[$1.id]?.lastPoll ?? .distantPast)
+        }
+        // Rotate through busy sessions so one terminal cannot starve another.
+        for thread in active.prefix(6) {
+            tracks[thread.id]?.lastPoll = now
+            let flags = thread.status.activeFlags ?? []
+            if flags.contains("waitingOnApproval") || flags.contains("waitingOnUserInput") {
+                let title = flags.contains("waitingOnApproval") ? "Waiting for approval" : "Waiting for input"
+                update(thread.id, .init(.waiting, title: title, caption: tracks[thread.id]?.caption ?? ""), .active)
+            } else {
+                try await refreshTurn(rpc, thread: thread.id)
+            }
         }
     }
 
@@ -117,12 +126,12 @@ final class CodexMonitor {
     private func refreshTurn(_ rpc: CodexConnection, thread: String) async throws {
         let turns = try await listTurns(rpc, thread: thread)
         guard let turn = turns.data.first, turn.status == "inProgress" else {
-            publish(.init(.thinking, title: "Thinking", caption: caption))
+            update(thread, .init(.thinking, title: "Thinking", caption: ""), .active)
             return
         }
-        if activeTurn != turn.id {
-            activeTurn = turn.id
-            caption = "Codex CLI"
+        if tracks[thread]?.turn != turn.id {
+            tracks[thread]?.turn = turn.id
+            tracks[thread]?.caption = ""
         }
 
         let page: Page<TurnItemEntry>
@@ -131,7 +140,7 @@ final class CodexMonitor {
                 "threadId": thread, "turnId": turn.id, "limit": 8, "sortDirection": "desc"
             ])
         } catch CodexConnection.Failure.rejected {
-            publish(.init(.thinking, title: "Thinking", caption: caption))
+            update(thread, .init(.thinking, title: "Thinking", caption: ""), .active)
             return
         }
 
@@ -140,19 +149,29 @@ final class CodexMonitor {
             ?? work.first(where: { $0.isBriefActivity && $0.activity != nil })?.activity
             ?? page.data.first(where: { $0.item.type != "userMessage" && $0.item.type != "hookPrompt" })
                 .flatMap { $0.isBriefActivity ? $0.activity : nil }
-
         if let activity {
-            if activity.phase != .responding { caption = activity.caption }
-            publish(activity)
+            if activity.phase != .responding { tracks[thread]?.caption = activity.caption }
+            update(thread, activity, .active)
         } else {
-            publish(.init(.thinking, title: "Thinking", caption: caption))
+            update(thread, .init(.thinking, title: "Thinking", caption: tracks[thread]?.caption ?? ""), .active)
         }
     }
 
-    private func publish(_ value: AgentStatus?) {
-        guard value != lastStatus else { return }
-        lastStatus = value
-        didUpdate?(value)
+    private func update(_ id: String, _ status: AgentStatus, _ presence: AgentPresence) {
+        guard tracks[id]?.status != status || tracks[id]?.presence != presence else { return }
+        tracks[id]?.status = status
+        tracks[id]?.presence = presence
+        tracks[id]?.updated = .now
+    }
+
+    private func publish() {
+        let sessions = tracks.map { id, track in
+            AgentSession(id: "codex:\(id)", agent: "codex", project: track.project, status: track.status,
+                         presence: track.presence, updatedAt: track.updated)
+        }.sorted(by: AgentSession.precedes)
+        guard sessions != lastSessions else { return }
+        lastSessions = sessions
+        didUpdate?(sessions)
     }
 }
 
@@ -167,6 +186,7 @@ private struct ThreadSummary: Decodable {
     }
     let id: String
     let source: String?
+    let cwd: String?
     let status: Status
 
     func isCLI(home: URL) -> Bool {

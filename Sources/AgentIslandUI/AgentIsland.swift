@@ -17,6 +17,20 @@ public struct AgentStatus: Equatable, Sendable {
     }
 }
 
+public struct IslandSession: Identifiable, Equatable {
+    public let id: String
+    public let agent: String
+    public let project: String
+    public let status: AgentStatus
+
+    public init(id: String, agent: String, project: String, status: AgentStatus) {
+        self.id = id
+        self.agent = agent
+        self.project = project
+        self.status = status
+    }
+}
+
 public struct AgentIsland: View {
     public enum DisplayMode: Equatable {
         case compact, preview, expanded
@@ -48,6 +62,9 @@ public struct AgentIsland: View {
     private let notch: Notch?
     private let displayMode: DisplayMode
     private let source: String?
+    private let sessions: [IslandSession]
+    private let activeCount: Int
+    private let idleAnimation: IdleAnimation
     private var reduceMotion: Bool { systemReduceMotion || reduceMotionOverride }
     public static let paper = Color(red: 239 / 255, green: 236 / 255, blue: 230 / 255)
     private static let spring = Animation.interpolatingSpring(mass: 1, stiffness: 400, damping: 32)
@@ -58,25 +75,34 @@ public struct AgentIsland: View {
         self.notch = notch
         self.displayMode = collapsed ? .compact : .expanded
         self.source = nil
+        self.sessions = []
+        self.activeCount = 0
+        self.idleAnimation = .off
     }
 
-    public init(status: AgentStatus, notch: Notch, mode: DisplayMode, source: String?) {
+    public init(status: AgentStatus, notch: Notch, mode: DisplayMode, source: String?,
+                sessions: [IslandSession] = [], activeCount: Int = 0, idleAnimation: IdleAnimation = .off) {
         self.status = status
         self.reduceMotionOverride = false
         self.notch = notch
         self.displayMode = mode
         self.source = source
+        self.sessions = sessions
+        self.activeCount = activeCount
+        self.idleAnimation = idleAnimation
     }
 
     public var body: some View {
         Group {
             if let notch {
-                NotchActivity(status: status, notch: notch, mode: displayMode, source: source, reduced: reduceMotion)
+                NotchActivity(status: status, notch: notch, mode: displayMode, source: source,
+                              sessions: sessions, activeCount: activeCount, idleAnimation: idleAnimation,
+                              reduced: reduceMotion)
             } else {
                 referenceIsland
             }
         }
-        .accessibilityElement(children: .ignore)
+        .accessibilityElement(children: .combine)
         .accessibilityLabel(status.title)
         .accessibilityValue(status.caption)
     }

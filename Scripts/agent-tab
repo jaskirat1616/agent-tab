@@ -7,7 +7,9 @@ usage() {
 Usage:
   agent-tab run -- COMMAND [ARG ...]
   agent-tab status PHASE TITLE [DETAIL]
+  agent-tab idle [DETAIL]
   agent-tab clear
+  agent-tab integration enable|disable|status claude|devin|gemini
 
 Phases: thinking, planning, reading, writing, running, testing, networking,
         agents, responding, waiting, complete, failed
@@ -21,6 +23,15 @@ esac
 app="$HOME/Applications/Agent Tab.app"
 [[ -d "$app" ]] || app="/Applications/Agent Tab.app"
 binary="$app/Contents/MacOS/AgentTab"
+if [[ "${1:-}" == hook ]]; then
+    if [[ -x "$binary" ]]; then
+        exec "$binary" --hook "${@:2}"
+    elif [[ "${2:-}" == gemini ]]; then
+        printf '{}\n'
+    fi
+    exit 0
+fi
+
 if [[ ! -x "$binary" ]]; then
     printf '%s\n' 'Install Agent Tab in ~/Applications or /Applications first.' >&2
     exit 127
@@ -34,6 +45,8 @@ case "$1" in
         [[ "${1:-}" != -- ]] || shift
         if [[ $# -eq 0 ]]; then usage >&2; exit 2; fi
         name="${1##*/}"
+        export AGENT_TAB_AGENT="$name"
+        export AGENT_TAB_PROJECT="${PWD##*/}"
         export AGENT_TAB_SESSION="run-$$-$RANDOM"
         export AGENT_TAB_OWNER=$$
         "$binary" --bridge status running "Running" "$name"
@@ -49,7 +62,10 @@ case "$1" in
         fi
         exit "$result"
         ;;
-    status)
+    integration)
+        exec "$binary" --integration "${@:2}"
+        ;;
+    status|idle)
         "$binary" --bridge "$@" || exit $?
         /usr/bin/open -g -a "$app" >/dev/null 2>&1 || true
         ;;

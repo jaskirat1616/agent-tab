@@ -6,8 +6,12 @@ import SwiftUI
 struct MacApp {
     @MainActor
     static func main() {
-        if CommandLine.arguments.dropFirst().first == "--bridge" {
-            exit(AgentActivityStore.command(Array(CommandLine.arguments.dropFirst(2))))
+        let arguments = Array(CommandLine.arguments.dropFirst())
+        switch arguments.first {
+        case "--bridge": exit(AgentActivityStore.command(Array(arguments.dropFirst())))
+        case "--hook": exit(AgentHookReporter.report(Array(arguments.dropFirst())))
+        case "--integration": exit(AgentHookSettings.command(Array(arguments.dropFirst())))
+        default: break
         }
         let application = NSApplication.shared
         let delegate = IslandApplication()
@@ -18,19 +22,24 @@ struct MacApp {
 }
 
 @MainActor
-private final class IslandApplication: NSObject, NSApplicationDelegate {
+private final class IslandApplication: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private let monitor = CodexMonitor()
     private let menuItem = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
     private let presentation = IslandPresentation()
+    private let preferences = AgentPreferences()
+    private let menu = NSMenu()
     private let trace = CommandLine.arguments.contains("--trace-status")
     private var displays: [CGDirectDisplayID: DisplayIsland] = [:]
     private var demoWindow: NSWindow?
+    private var settingsWindow: NSWindow?
     private var poller: Timer?
     private var hidden = false
-    private var autoHide = UserDefaults.standard.object(forKey: "AutoHide") as? Bool ?? true
     private var nextExternalCheck = Date.distantPast
-    private var externalStatus: AgentStatus?
-    private var codexStatus: AgentStatus?
+    private var externalSessions: [AgentSession] = []
+    private var codexSessions: [AgentSession] = []
+    private var sessions: [AgentSession] = []
+    private var pinnedID: String?
+    private var primaryID: String?
     private var peekUntil = Date.distantPast
 
     func applicationDidFinishLaunching(_ notification: Notification) {
@@ -41,11 +50,19 @@ private final class IslandApplication: NSObject, NSApplicationDelegate {
         icon?.isTemplate = true
         menuItem.button?.image = icon
         menuItem.button?.setAccessibilityLabel("Agent Tab")
+        menu.delegate = self
+        menuItem.menu = menu
         updateMenu()
         syncDisplays()
 
-        monitor.didUpdate = { [weak self] status in
-            self?.codexStatus = status
+        preferences.onChange = { [weak self] in
+            guard let self else { return }
+            peekUntil = .distantPast
+            syncDisplays()
+            tick()
+        }
+        monitor.didUpdate = { [weak self] sessions in
+            self?.codexSessions = sessions
             self?.refreshStatus()
         }
         monitor.start()
@@ -59,10 +76,15 @@ private final class IslandApplication: NSObject, NSApplicationDelegate {
         poller = timer
         tick()
         if CommandLine.arguments.contains("--demo") { showDemo() }
+        if CommandLine.arguments.contains("--settings") { showSettings() }
+    }
+
+    func menuNeedsUpdate(_ menu: NSMenu) {
+        updateMenu()
     }
 
     private func updateMenu() {
-        let menu = NSMenu()
+        menu.removeAllItems()
         let current = NSMenuItem(title: presentation.status.title, action: nil, keyEquivalent: "")
         current.isEnabled = false
         menu.addItem(current)
@@ -72,8 +94,27 @@ private final class IslandApplication: NSObject, NSApplicationDelegate {
             menu.addItem(detail)
         }
         menu.addItem(.separator())
+        let picker = NSMenu()
+        let automatic = NSMenuItem(title: "Follow activity", action: #selector(selectSession(_:)), keyEquivalent: "")
+        automatic.target = self
+        automatic.state = pinnedID == nil ? .on : .off
+        picker.addItem(automatic)
+        if !sessions.isEmpty { picker.addItem(.separator()) }
+        for session in sessions {
+            let label = session.project.isEmpty ? session.name : "\(session.name) · \(session.project)"
+            let item = NSMenuItem(title: "\(label) — \(session.status.title)",
+                                  action: #selector(selectSession(_:)), keyEquivalent: "")
+            item.target = self
+            item.representedObject = session.id
+            item.state = pinnedID == session.id ? .on : .off
+            picker.addItem(item)
+        }
+        let pickerItem = NSMenuItem(title: "Sessions (\(sessions.count))", action: nil, keyEquivalent: "")
+        pickerItem.submenu = picker
+        menu.addItem(pickerItem)
 
         for (title, action, key) in [
+            ("Settings…", #selector(showSettings), ","),
             ("Open Demo", #selector(showDemo), "d"),
             ("Auto-hide", #selector(toggleAutoHide), ""),
             (hidden ? "Show Islands" : "Hide Islands", #selector(toggleLive), ""),
@@ -81,10 +122,29 @@ private final class IslandApplication: NSObject, NSApplicationDelegate {
         ] {
             let item = NSMenuItem(title: title, action: action, keyEquivalent: key)
             item.target = self
-            if action == #selector(toggleAutoHide) { item.state = autoHide ? .on : .off }
+            if action == #selector(toggleAutoHide) { item.state = preferences.autoHide ? .on : .off }
             menu.addItem(item)
         }
-        menuItem.menu = menu
+    }
+
+    @objc private func selectSession(_ sender: NSMenuItem) {
+        pinnedID = sender.representedObject as? String
+        refreshStatus()
+    }
+
+    @objc private func showSettings() {
+        if settingsWindow == nil {
+            let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 510, height: 391),
+                                  styleMask: [.titled, .closable, .miniaturizable],
+                                  backing: .buffered, defer: false)
+            window.isReleasedWhenClosed = false
+            window.title = "Agent Tab Settings"
+            window.contentView = NSHostingView(rootView: SettingsView(preferences: preferences))
+            window.center()
+            settingsWindow = window
+        }
+        settingsWindow?.makeKeyAndOrderFront(nil)
+        NSApp.activate()
     }
 
     @objc private func showDemo() {
@@ -106,16 +166,11 @@ private final class IslandApplication: NSObject, NSApplicationDelegate {
     }
 
     @objc private func toggleAutoHide() {
-        autoHide.toggle()
-        UserDefaults.standard.set(autoHide, forKey: "AutoHide")
-        peekUntil = .distantPast
-        updateMenu()
-        tick()
+        preferences.autoHide.toggle()
     }
 
     @objc private func toggleLive() {
         hidden.toggle()
-        updateMenu()
         syncDisplays()
     }
 
@@ -124,7 +179,10 @@ private final class IslandApplication: NSObject, NSApplicationDelegate {
     }
 
     @objc private func syncDisplays() {
-        let screens = NSScreen.screens.compactMap { screen -> (CGDirectDisplayID, NSScreen)? in
+        let allScreens = NSScreen.screens
+        let primary = allScreens.first { $0.safeAreaInsets.top > 0 } ?? NSScreen.main
+        let shownScreens = preferences.allDisplays ? allScreens : primary.map { [$0] } ?? []
+        let screens = shownScreens.compactMap { screen -> (CGDirectDisplayID, NSScreen)? in
             guard let number = screen.deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")] as? NSNumber else {
                 return nil
             }
@@ -155,28 +213,50 @@ private final class IslandApplication: NSObject, NSApplicationDelegate {
         let now = Date()
         if now >= nextExternalCheck {
             nextExternalCheck = now.addingTimeInterval(0.30)
-            externalStatus = AgentActivityStore.latest(at: now)
+            externalSessions = AgentActivityStore.sessions(at: now)
             refreshStatus()
         }
         guard !hidden else { return }
-        let location = autoHide ? NSEvent.mouseLocation : .zero
+        let location = preferences.autoHide ? NSEvent.mouseLocation : .zero
         for display in displays.values {
-            display.updateHover(location, autoHide: autoHide, peekUntil: peekUntil, now: now)
+            display.updateHover(location, autoHide: preferences.autoHide, hoverDelay: preferences.hoverDelay,
+                                extraHeight: presentation.extraHeight, peekUntil: peekUntil, now: now)
         }
     }
 
     private func refreshStatus() {
-        let next = externalStatus ?? codexStatus ?? IslandPresentation.ready
-        let source: String? = externalStatus != nil ? "CLI" : (codexStatus != nil ? "Codex" : nil)
-        guard next != presentation.status || source != presentation.source else { return }
-        if next.title != presentation.status.title || next.phase != presentation.status.phase {
-            peekUntil = Date().addingTimeInterval(next.phase == .waiting ? 3.5 : 2.0)
+        let ordered = (codexSessions + externalSessions).sorted(by: AgentSession.precedes)
+        if let pin = pinnedID, !ordered.contains(where: { $0.id == pin }) { pinnedID = nil }
+        if ordered != sessions {
+            sessions = ordered
+            if trace {
+                print("Sessions: \(sessions.map { "\($0.name)=\($0.status.title)" }.joined(separator: ", "))")
+                fflush(nil)
+            }
         }
-        presentation.status = next
-        presentation.source = source
-        updateMenu()
-        if trace {
-            print("\(next.title) | \(next.caption)")
+
+        let active = ordered.filter { $0.presence == .active }
+        let focused = ordered.first { $0.id == pinnedID } ?? ordered.first
+        let idle = active.isEmpty && !ordered.contains { $0.presence == .finished }
+        let art = idle ? preferences.idleAnimation : .off
+        let status = focused?.status ?? IslandPresentation.ready
+        let changed = status.title != presentation.status.title || status.phase != presentation.status.phase
+            || focused?.id != primaryID
+        if changed, !idle, preferences.previewDuration > 0 {
+            peekUntil = Date().addingTimeInterval(preferences.previewDuration + (status.phase == .waiting ? 1 : 0))
+        }
+
+        let secondary = ordered.filter { $0.id != focused?.id }.map {
+            IslandSession(id: $0.id, agent: $0.name, project: $0.project, status: $0.status)
+        }
+        presentation.status = status
+        presentation.source = focused?.name
+        presentation.secondary = secondary
+        presentation.activeCount = active.count
+        presentation.idle = art
+        primaryID = focused?.id
+        if changed && trace {
+            print("\(status.title) | \(status.caption)")
             fflush(nil)
         }
     }
@@ -184,9 +264,18 @@ private final class IslandApplication: NSObject, NSApplicationDelegate {
 
 @MainActor @Observable
 private final class IslandPresentation {
-    static let ready = AgentStatus(.complete, title: "Ready", caption: "Agent Tab")
+    static let ready = AgentStatus(.complete, title: "Ready", caption: "")
     var status = ready
     var source: String?
+    var secondary: [IslandSession] = []
+    var activeCount = 0
+    var idle: IdleAnimation = .off
+
+    var extraHeight: CGFloat {
+        if idle != .off { return 30 }
+        guard !secondary.isEmpty else { return 0 }
+        return 9 + CGFloat(min(secondary.count, 3)) * 29 + (secondary.count > 3 ? 19 : 0)
+    }
 }
 
 @MainActor @Observable
@@ -237,15 +326,16 @@ private final class DisplayIsland {
         }
 
         let top = notch.depth > 0 ? screen.frame.maxY : screen.visibleFrame.maxY
-        let width = min(((notch.expandedWidthLimit + 24) / 2).rounded(.up) * 2, screen.frame.width)
-        let height = notch.depth + notch.expandedHeight + 12
+        let width = min((max(300, notch.expandedWidthLimit) / 2).rounded(.up) * 2 + 24, screen.frame.width)
+        let height = notch.depth + notch.expandedHeight + 128
         presentation.size = CGSize(width: width, height: height)
         panel.setFrame(NSRect(x: center - width / 2, y: top - height, width: width, height: height),
                        display: true)
         panel.contentView?.frame = NSRect(origin: .zero, size: presentation.size)
     }
 
-    func updateHover(_ point: CGPoint, autoHide: Bool, peekUntil: Date, now: Date) {
+    func updateHover(_ point: CGPoint, autoHide: Bool, hoverDelay: Double, extraHeight: CGFloat,
+                     peekUntil: Date, now: Date) {
         let frame = panel.frame
         let targetWidth: CGFloat
         let targetHeight: CGFloat
@@ -258,13 +348,13 @@ private final class DisplayIsland {
             targetHeight = notch.depth + notch.previewHeight + 7
         case .expanded:
             targetWidth = frame.width - 10
-            targetHeight = notch.depth + notch.expandedHeight + 7
+            targetHeight = notch.depth + notch.expandedHeight + extraHeight + 7
         }
         let target = CGRect(x: frame.midX - targetWidth / 2, y: frame.maxY - targetHeight,
                             width: targetWidth, height: targetHeight + 1)
         if autoHide && target.contains(point) {
             if hoverEnteredAt == nil { hoverEnteredAt = now }
-            if let entered = hoverEnteredAt, now.timeIntervalSince(entered) >= 0.10 {
+            if let entered = hoverEnteredAt, now.timeIntervalSince(entered) >= hoverDelay {
                 hoverUntil = now.addingTimeInterval(0.32)
             }
         } else {
@@ -289,7 +379,9 @@ private struct LiveIsland: View {
 
     var body: some View {
         AgentIsland(status: presentation.status, notch: display.notch,
-                    mode: display.mode, source: presentation.source)
+                    mode: display.mode, source: presentation.source,
+                    sessions: presentation.secondary, activeCount: presentation.activeCount,
+                    idleAnimation: presentation.idle)
             .frame(width: display.size.width, height: display.size.height, alignment: .top)
     }
 }

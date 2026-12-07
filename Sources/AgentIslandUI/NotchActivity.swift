@@ -5,12 +5,24 @@ struct NotchActivity: View {
     let notch: AgentIsland.Notch
     let mode: AgentIsland.DisplayMode
     let source: String?
+    let sessions: [IslandSession]
+    let activeCount: Int
+    let idleAnimation: IdleAnimation
     let reduced: Bool
     @State private var detailWidth: CGFloat = 0
 
     private var compact: Bool { mode == .compact }
     private var expanded: Bool { mode == .expanded }
     private var tint: Color { status.phase.activityTint }
+    private var idle: Bool { idleAnimation != .off }
+    private var listed: ArraySlice<IslandSession> { sessions.prefix(3) }
+    private var extras: Int { sessions.count - listed.count }
+    private var contentHeight: CGFloat {
+        guard expanded else { return notch.previewHeight }
+        if idle { return 82 }
+        guard !listed.isEmpty else { return notch.expandedHeight }
+        return notch.expandedHeight + 9 + CGFloat(listed.count) * 29 + (extras > 0 ? 19 : 0)
+    }
     private var shellSpring: Animation? {
         reduced ? nil : .interpolatingSpring(mass: 1, stiffness: 400, damping: 32)
     }
@@ -18,9 +30,10 @@ struct NotchActivity: View {
     var body: some View {
         GeometryReader { geometry in
             let room = geometry.size.width
-            let expandedWidth = min(notch.expandedWidthLimit, max(notch.previewWidth + 24, detailWidth + 36))
+            let expandedWidth = listed.isEmpty || idle
+                ? min(notch.expandedWidthLimit, max(notch.previewWidth + 24, detailWidth + 36))
+                : max(300, notch.expandedWidthLimit)
             let width = min(room, compact ? notch.compactWidth : (expanded ? expandedWidth : notch.previewWidth))
-            let contentHeight = expanded ? notch.expandedHeight : notch.previewHeight
             let height = compact ? notch.tabHeight : notch.depth + contentHeight
             let shell = CameraShell(shoulder: compact ? 8 : (expanded ? 18 : 13),
                                     corner: compact ? 9 : (expanded ? 21 : 17))
@@ -45,17 +58,18 @@ struct NotchActivity: View {
                         .frame(width: width, height: notch.tabHeight)
                         .transition(.opacity)
                 } else {
-                    statusStack(showsSource: expanded)
-                        .frame(width: max(0, width - (expanded ? 52 : 44)), height: contentHeight)
+                    openContent
+                        .frame(width: max(0, width - (expanded ? 46 : 44)), height: contentHeight)
                         .padding(.top, notch.depth)
                         .transition(.opacity)
                 }
             }
             .frame(width: geometry.size.width, height: geometry.size.height, alignment: .top)
             .animation(shellSpring, value: width)
+            .animation(shellSpring, value: contentHeight)
             .animation(shellSpring, value: mode)
         }
-        .frame(height: notch.depth + notch.expandedHeight + 10)
+        .frame(height: notch.depth + contentHeight + 10)
         .background {
             VStack {
                 caption(showsSource: true)
@@ -78,14 +92,84 @@ struct NotchActivity: View {
 
     private var compactSignals: some View {
         HStack {
-            PixelFace(phase: status.phase, tint: tint, reduced: reduced, faceSize: 12)
-                .frame(width: 16)
+            Group {
+                if idle {
+                    IdleArtwork(idleAnimation, compact: true)
+                } else {
+                    PixelFace(phase: status.phase, tint: tint, reduced: reduced, faceSize: 12)
+                }
+            }
+            .frame(width: 16)
             Spacer(minLength: 0)
-            ActivitySignal(phase: status.phase, tint: tint, reduced: reduced)
-                .frame(width: 16)
+            Group {
+                if activeCount > 1 {
+                    Text(activeCount > 9 ? "9+" : "\(activeCount)")
+                        .font(.system(size: 9, weight: .semibold, design: .monospaced))
+                        .foregroundStyle(tint)
+                        .contentTransition(.numericText())
+                } else {
+                    ActivitySignal(phase: status.phase, tint: tint, reduced: reduced)
+                }
+            }
+            .frame(width: 16)
         }
         .padding(.horizontal, notch.depth > 0 ? 9 : 10)
         .accessibilityHidden(true)
+    }
+
+    private var openContent: some View {
+        VStack(spacing: 0) {
+            if expanded && idle {
+                IdleArtwork(idleAnimation)
+                    .frame(height: 54)
+                Text(status.title)
+                    .font(.system(size: 11, weight: .medium))
+                    .foregroundStyle(Color(white: 0.72))
+                    .padding(.top, 2)
+            } else {
+                statusStack(showsSource: expanded)
+                    .frame(height: expanded ? notch.expandedHeight : notch.previewHeight)
+                if expanded && !listed.isEmpty {
+                    Divider().overlay(.white.opacity(0.10))
+                    ForEach(listed) { session in
+                        sessionRow(session)
+                    }
+                    if extras > 0 {
+                        Text("+\(extras) more in the menu bar")
+                            .font(.system(size: 9, weight: .medium))
+                            .foregroundStyle(Color(white: 0.56))
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .frame(height: 19)
+                    }
+                }
+            }
+        }
+    }
+
+    private func sessionRow(_ session: IslandSession) -> some View {
+        HStack(spacing: 6) {
+            Circle()
+                .fill(session.status.phase.activityTint)
+                .frame(width: 5, height: 5)
+                .accessibilityHidden(true)
+            Text(session.agent)
+                .font(.system(size: 10.5, weight: .semibold))
+                .foregroundStyle(.white)
+                .fixedSize()
+            if !session.project.isEmpty {
+                Text(session.project)
+                    .font(.system(size: 10))
+                    .foregroundStyle(Color(white: 0.61))
+                    .truncationMode(.middle)
+            }
+            Spacer(minLength: 2)
+            Text(session.status.title)
+                .font(.system(size: 10, weight: .medium))
+                .foregroundStyle(session.status.phase == .waiting ? session.status.phase.activityTint : Color(white: 0.76))
+                .layoutPriority(1)
+        }
+        .lineLimit(1)
+        .frame(height: 29)
     }
 
     private func statusStack(showsSource: Bool) -> some View {
