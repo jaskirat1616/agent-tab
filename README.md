@@ -4,7 +4,7 @@
 
 <p align="center">Live agent activity at the top of your Mac.</p>
 
-Agent Tab sits at the MacBook notch and at the top center of other displays. It follows you across Spaces. With **Auto-hide** on, activity appears briefly and a small tab remains visible. Hover over the tab to see the current activity. Turn off **Auto-hide** in the menu bar to keep the expanded status visible.
+Agent Tab sits at the MacBook notch and at the top center of other displays. It follows you across Spaces. With **Auto-hide** on, small signals flank the camera housing and activity changes get a brief preview. Hover over the notch to see the current activity, its detail, and the source when available. Turn off **Auto-hide** in the menu bar to keep the expanded status visible.
 
 ## Install
 

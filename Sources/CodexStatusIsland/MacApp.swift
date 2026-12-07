@@ -167,11 +167,13 @@ private final class IslandApplication: NSObject, NSApplicationDelegate {
 
     private func refreshStatus() {
         let next = externalStatus ?? codexStatus ?? IslandPresentation.ready
-        guard next != presentation.status else { return }
+        let source: String? = externalStatus != nil ? "CLI" : (codexStatus != nil ? "Codex" : nil)
+        guard next != presentation.status || source != presentation.source else { return }
         if next.title != presentation.status.title || next.phase != presentation.status.phase {
             peekUntil = Date().addingTimeInterval(next.phase == .waiting ? 3.5 : 2.0)
         }
         presentation.status = next
+        presentation.source = source
         updateMenu()
         if trace {
             print("\(next.title) | \(next.caption)")
@@ -184,13 +186,14 @@ private final class IslandApplication: NSObject, NSApplicationDelegate {
 private final class IslandPresentation {
     static let ready = AgentStatus(.complete, title: "Ready", caption: "Agent Tab")
     var status = ready
+    var source: String?
 }
 
 @MainActor @Observable
 private final class DisplayPresentation {
     var notch = AgentIsland.Notch(width: 56, depth: 0)
     var size = CGSize(width: 370, height: 56)
-    var expanded = true
+    var mode: AgentIsland.DisplayMode = .compact
 }
 
 @MainActor
@@ -198,6 +201,7 @@ private final class DisplayIsland {
     let panel: NSPanel
     private let presentation = DisplayPresentation()
     var notch: AgentIsland.Notch { presentation.notch }
+    private var hoverEnteredAt: Date?
     private var hoverUntil = Date.distantPast
 
     init(presentation: IslandPresentation) {
@@ -232,9 +236,9 @@ private final class DisplayIsland {
             center = screen.frame.midX
         }
 
-        let top = screen.frame.maxY - notch.attachmentInset
-        let width = min(((notch.expandedWidthLimit + 32) / 2).rounded(.up) * 2, screen.frame.width)
-        let height = notch.expandedHeight + 13
+        let top = notch.depth > 0 ? screen.frame.maxY : screen.visibleFrame.maxY
+        let width = min(((notch.expandedWidthLimit + 24) / 2).rounded(.up) * 2, screen.frame.width)
+        let height = notch.attachmentInset + notch.expandedHeight + 12
         presentation.size = CGSize(width: width, height: height)
         panel.setFrame(NSRect(x: center - width / 2, y: top - height, width: width, height: height),
                        display: true)
@@ -242,18 +246,30 @@ private final class DisplayIsland {
     }
 
     func updateHover(_ point: CGPoint, autoHide: Bool, peekUntil: Date, now: Date) {
-        if !autoHide {
-            if !presentation.expanded { presentation.expanded = true }
-            return
-        }
         let frame = panel.frame
-        let targetWidth = presentation.expanded ? frame.width - 18 : max(78, notch.width + 20)
-        let targetDepth = presentation.expanded ? notch.expandedHeight + 7 : notch.tabHeight + 6
-        let target = CGRect(x: frame.midX - targetWidth / 2, y: frame.maxY - targetDepth,
-                            width: targetWidth, height: notch.attachmentInset + targetDepth)
-        if target.contains(point) { hoverUntil = now.addingTimeInterval(0.40) }
-        let shouldExpand = now < max(hoverUntil, peekUntil)
-        if shouldExpand != presentation.expanded { presentation.expanded = shouldExpand }
+        let compact = presentation.mode == .compact
+        let targetWidth = compact ? notch.hoverWidth : frame.width - 10
+        let targetHeight = compact ? notch.tabHeight + 8 : notch.attachmentInset + notch.expandedHeight + 7
+        let target = CGRect(x: frame.midX - targetWidth / 2, y: frame.maxY - targetHeight,
+                            width: targetWidth, height: targetHeight + 1)
+        if autoHide && target.contains(point) {
+            if hoverEnteredAt == nil { hoverEnteredAt = now }
+            if let entered = hoverEnteredAt, now.timeIntervalSince(entered) >= 0.10 {
+                hoverUntil = now.addingTimeInterval(0.32)
+            }
+        } else {
+            hoverEnteredAt = nil
+        }
+
+        let mode: AgentIsland.DisplayMode
+        if !autoHide || now < hoverUntil {
+            mode = .expanded
+        } else if now < peekUntil {
+            mode = .preview
+        } else {
+            mode = .compact
+        }
+        if mode != presentation.mode { presentation.mode = mode }
     }
 }
 
@@ -262,7 +278,8 @@ private struct LiveIsland: View {
     var display: DisplayPresentation
 
     var body: some View {
-        AgentIsland(status: presentation.status, notch: display.notch, collapsed: !display.expanded)
+        AgentIsland(status: presentation.status, notch: display.notch,
+                    mode: display.mode, source: presentation.source)
             .frame(width: display.size.width, height: display.size.height, alignment: .top)
     }
 }
