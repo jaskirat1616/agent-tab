@@ -5,7 +5,9 @@
 <p align="center">Live agent activity at the top of your Mac.</p>
 
 <p align="center">
-  <img src="Assets/Demo/demo.gif" width="768" alt="A sample Codex run in Agent Tab, from compact to file reading, tests, an approval prompt, and completion">
+  <a href="https://github.com/jaskirat1616/agent-tab/releases/download/v0.2.0/agent-tab-demo.mp4">
+    <img src="Assets/Demo/demo-poster.jpg" width="880" alt="Watch a 16-second macOS demo of Agent Tab following Codex, Claude, and Devin">
+  </a>
 </p>
 
 Agent Tab sits at the MacBook notch and at the top center of other displays. It follows you across Spaces. With **Auto-hide** on, small signals sit on either side of the camera. The same surface expands from the screen edge for an activity preview or on hover. Hover to see the current activity, its detail, and the source when available. Turn off **Auto-hide** in the menu bar to keep the expanded status visible.
