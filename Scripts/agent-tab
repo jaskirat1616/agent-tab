@@ -1,0 +1,63 @@
+#!/bin/bash
+# Agent Tab's terminal integration.
+set -u
+
+usage() {
+    cat <<'HELP'
+Usage:
+  agent-tab run -- COMMAND [ARG ...]
+  agent-tab status PHASE TITLE [DETAIL]
+  agent-tab clear
+
+Phases: thinking, planning, reading, writing, running, testing, networking,
+        agents, responding, waiting, complete, failed
+HELP
+}
+
+case "${1:-}" in
+    -h|--help|"") usage; exit 0 ;;
+esac
+
+app="$HOME/Applications/Agent Tab.app"
+[[ -d "$app" ]] || app="/Applications/Agent Tab.app"
+binary="$app/Contents/MacOS/AgentTab"
+if [[ ! -x "$binary" ]]; then
+    printf '%s\n' 'Install Agent Tab in ~/Applications or /Applications first.' >&2
+    exit 127
+fi
+
+export AGENT_TAB_SESSION="${AGENT_TAB_SESSION:-terminal-$PPID}"
+
+case "$1" in
+    run)
+        shift
+        [[ "${1:-}" != -- ]] || shift
+        if [[ $# -eq 0 ]]; then usage >&2; exit 2; fi
+        name="${1##*/}"
+        export AGENT_TAB_SESSION="run-$$-$RANDOM"
+        export AGENT_TAB_OWNER=$$
+        "$binary" --bridge status running "Running" "$name"
+        /usr/bin/open -g -a "$app" >/dev/null 2>&1 || true
+        trap '"$binary" --bridge status complete "Interrupted" "$name"; exit 130' INT
+        trap '"$binary" --bridge status complete "Interrupted" "$name"; exit 143' TERM
+        "$@"
+        result=$?
+        if [[ $result -eq 0 ]]; then
+            "$binary" --bridge status complete "Done" "$name"
+        else
+            "$binary" --bridge status failed "Command failed" "$name · exit $result"
+        fi
+        exit "$result"
+        ;;
+    status)
+        "$binary" --bridge "$@" || exit $?
+        /usr/bin/open -g -a "$app" >/dev/null 2>&1 || true
+        ;;
+    clear)
+        exec "$binary" --bridge "$@"
+        ;;
+    *)
+        usage >&2
+        exit 2
+        ;;
+esac
