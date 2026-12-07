@@ -4,7 +4,17 @@
 
 <p align="center">Live agent activity at the top of your Mac.</p>
 
+<p align="center">
+  <img src="Assets/Demo/demo.gif" width="768" alt="A sample Codex run in Agent Tab, from compact to file reading, tests, an approval prompt, and completion">
+</p>
+
 Agent Tab sits at the MacBook notch and at the top center of other displays. It follows you across Spaces. With **Auto-hide** on, small signals sit on either side of the camera. The same surface expands from the screen edge for an activity preview or on hover. Hover to see the current activity, its detail, and the source when available. Turn off **Auto-hide** in the menu bar to keep the expanded status visible.
+
+## Preview
+
+| Compact | Live activity | On hover |
+| --- | --- | --- |
+| <img src="Assets/Demo/compact.png" width="270" alt="Compact Agent Tab indicators beside the MacBook camera"> | <img src="Assets/Demo/activity.png" width="270" alt="Agent Tab showing Codex reading src/session.ts"> | <img src="Assets/Demo/hover.png" width="270" alt="Hover view showing a Codex approval request to run npm test"> |
 
 ## Install
 
